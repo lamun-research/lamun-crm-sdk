@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '../src';
-import { mountWidget, type WidgetHandle } from '../src/widget';
+import { fgFor, mountWidget, type WidgetHandle } from '../src/widget';
 import { APP_KEY, json, mockFetch, sessionBody, sse, until, type Req } from './helpers';
 
 let handles: WidgetHandle[] = [];
@@ -13,16 +13,18 @@ afterEach(() => {
 
 const EVIL = '<img src=x onerror="alert(1)"><b>tebal</b> lihat https://lamun.id/promo?a=1&b=2. dan (http://ex.com/x_(y)) javascript:alert(1)';
 
-function fakeBackend(opts: { settings?: any; contact?: any; convs?: any[]; messages?: Record<string, any[]>; fail?: (r: Req) => Response | undefined } = {}) {
+function fakeBackend(opts: { settings?: any; app?: any; contact?: any; convs?: any[]; messages?: Record<string, any[]>; fail?: (r: Req) => Response | undefined } = {}) {
   const sessions: any[] = [];
+  const app = () => ({ name: 'Toko Sari', settings: opts.settings || {}, identity_required: false, ...opts.app });
   let convs = opts.convs || [];
   const m = mockFetch((r) => {
     const f = opts.fail && opts.fail(r);
     if (f) return f;
     if (r.path === '/v1/widget/session' && r.method === 'POST') {
       sessions.push(r.body);
-      return json(201, sessionBody(sessions.length, { app: { name: 'Toko Sari', settings: opts.settings || {}, identity_required: false }, contact: opts.contact || { id: 'ct_1', name: '', email: '', verified: false } }));
+      return json(201, sessionBody(sessions.length, { app: app(), contact: opts.contact || { id: 'ct_1', name: '', email: '', verified: false } }));
     }
+    if (r.path === '/v1/widget/session') return json(200, { app: app(), contact: opts.contact || { id: 'ct_1', name: '', email: '', verified: false } });
     if (r.path === '/v1/widget/stream') return sse(['event: ready\ndata: {}\n\n'], { keepOpen: true, signal: r.signal });
     if (r.path === '/v1/widget/conversations' && r.method === 'GET') return json(200, { conversations: convs });
     if (r.path === '/v1/widget/conversations' && r.method === 'POST') {
@@ -65,7 +67,9 @@ describe('mountWidget', () => {
     expect(host.style.getPropertyValue('--c')).toBe('#ffcc00');
     expect(host.style.getPropertyValue('--fg')).toBe('#111827'); // dark text on yellow
     expect($('#lc-title').textContent).toBe('Tim Sari');
-    expect($('.head p').textContent).toBe('Selamat datang!');
+    expect($('.head p').textContent).toBe('Biasanya membalas dalam beberapa menit');
+    $('.launcher').click();
+    expect($('.msg .bubble').textContent).toBe('Selamat datang!'); // greeting stays the first bubble
   });
 
   it('uses a closed shadow root by default', async () => {
@@ -84,12 +88,12 @@ describe('mountWidget', () => {
     const { root, $, $$, w, host } = mount(b);
     await until(() => !host.hidden && $$('.list button').length === 1);
     expect($('.list .pv').textContent).toBe(EVIL);
-    expect(root.querySelector('img,b')).toBeNull();
+    expect(root.querySelector('img:not(.logo),b')).toBeNull();
     $$('.list button')[0].click();
     await until(() => $$('.msg').length === 2);
     const bubble = $$('.msg .bubble')[1];
     expect(bubble.textContent).toBe(EVIL);
-    expect(root.querySelector('img,b,script')).toBeNull();
+    expect(root.querySelector('img:not(.logo),b,script')).toBeNull();
     const links = Array.from(bubble.querySelectorAll('a'));
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://lamun.id/promo?a=1&b=2', 'http://ex.com/x_(y)']);
     for (const a of links) {
@@ -220,5 +224,178 @@ describe('mountWidget', () => {
     b.calls.length = 0;
     push!('event: message.created\ndata: {"type":"message.created","conversation_id":"cv_1","message_id":"m2"}\n\n');
     await until(() => b.calls.some((r) => r.path === '/v1/widget/conversations/cv_1/messages?after=1'));
+  });
+});
+
+describe('appearance and availability', () => {
+  it('picks readable text colours by contrast', () => {
+    expect(fgFor('#0f766e')).toBe('#ffffff');
+    expect(fgFor('#ffcc00')).toBe('#111827');
+    expect(fgFor('#ffffff')).toBe('#111827');
+    expect(fgFor('#1e3a8a')).toBe('#ffffff');
+    expect(fgFor('#8b8bff')).toBe('#111827'); // mid-light: dark text has more contrast
+  });
+
+  it('applies bubble colours, team name, launcher label and an https logo', async () => {
+    const b = fakeBackend({
+      settings: { color: '#1e3a8a', agent_bubble_color: '#111111', customer_bubble_color: '#fde68a', team_name: 'CS Toko', launcher_label: 'Chat dengan kami', online_text: 'Online sekarang' },
+      app: { online: true, logo_url: 'https://crm.test/v1/widget/logo/pk?v=1' },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    const v = (k: string) => host.style.getPropertyValue(k);
+    expect([v('--c'), v('--fg'), v('--ab'), v('--af'), v('--cb'), v('--cf')]).toEqual(['#1e3a8a', '#ffffff', '#111111', '#ffffff', '#fde68a', '#111827']);
+    expect($('#lc-title').textContent).toBe('CS Toko');
+    expect($('.label').hidden).toBe(false);
+    expect($('.label').textContent).toBe('Chat dengan kami');
+    expect($('.label').getAttribute('aria-hidden')).toBe('true'); // the launcher carries the accessible name
+    const logos = $$('img.logo');
+    expect(logos).toHaveLength(2);
+    for (const l of logos) {
+      expect(l.hidden).toBe(false);
+      expect(l.getAttribute('src')).toBe('https://crm.test/v1/widget/logo/pk?v=1');
+      expect(l.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(l.getAttribute('alt')).toBe('');
+    }
+    expect($('.launcher svg').hasAttribute('hidden')).toBe(true);
+    expect($('.sdot').className).toBe('sdot on');
+    expect($('.status').textContent).toBe('Online sekarang');
+    $('.label').click();
+    expect(w.isOpen()).toBe(true);
+    expect($('.msg.sys')).toBeNull();
+  });
+
+  it('defaults: white agent bubbles with a border, customer = main colour, no label, no logo', async () => {
+    const b = fakeBackend({ settings: { color: '#ffcc00', launcher_label: '' }, app: { logo_url: null } });
+    const { $, $$, host } = mount(b);
+    await until(() => !host.hidden);
+    const v = (k: string) => host.style.getPropertyValue(k);
+    expect([v('--ab'), v('--abd'), v('--cb'), v('--cf')]).toEqual(['#fff', '#e5e7eb', '#ffcc00', '#111827']);
+    expect($('.label').hidden).toBe(true);
+    expect($$('img.logo').every((l) => l.hidden && !l.getAttribute('src'))).toBe(true);
+    expect($('.launcher svg').hasAttribute('hidden')).toBe(false);
+    expect($('#lc-title').textContent).toBe('Toko Sari'); // app name
+    expect($('.status').textContent).toBe('Biasanya membalas dalam beberapa menit'); // `online` absent = online
+  });
+
+  it('ignores non-https logos and falls back to the icon when the image fails', async () => {
+    for (const bad of ['http://crm.test/logo.png', 'javascript:alert(1)', 'data:image/png;base64,AAAA', '//evil.test/x.png']) {
+      const b = fakeBackend({ app: { logo_url: bad } });
+      const { $$, host, w } = mount(b);
+      await until(() => !host.hidden);
+      expect($$('img.logo').every((l) => l.hidden && !l.getAttribute('src'))).toBe(true);
+      w.shutdown();
+      document.body.innerHTML = '';
+    }
+    const b = fakeBackend({ app: { logo_url: 'https://crm.test/broken.png' } });
+    const { $, $$, host } = mount(b);
+    await until(() => !host.hidden);
+    $$('img.logo')[0].dispatchEvent(new Event('error'));
+    expect($$('img.logo').every((l) => l.hidden)).toBe(true);
+    expect($('.launcher svg').hasAttribute('hidden')).toBe(false);
+  });
+
+  it('offline: grey dot, offline text and the away message at the end of the thread and on the list', async () => {
+    const b = fakeBackend({
+      app: { online: false },
+      convs: [{ id: 'cv_1', status: 'open', preview: 'Halo', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
+      messages: { cv_1: [msg('m1', 1, 'contact', 'Halo', ''), msg('m2', 2, 'agent', 'Ya?')] },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    expect($('.sdot').className).toBe('sdot');
+    expect($('.status').textContent).toBe('Sedang offline');
+    w.open();
+    expect($('.note.away').textContent).toBe('Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya.');
+    $('.list button').click();
+    await until(() => $$('.msg').length === 4);
+    const all = $$('.msg');
+    expect(all[0].querySelector('.bubble')!.textContent).toBe('Halo! Ada yang bisa kami bantu?'); // greeting first
+    expect(all[3].classList.contains('sys')).toBe(true);
+    expect(all[3].textContent).toBe('Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya.');
+    // a new message is inserted before the away bubble
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Masih ada?';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const after = $$('.msg');
+    expect(after[after.length - 1].classList.contains('sys')).toBe(true);
+    expect(after[after.length - 2].textContent).toContain('Masih ada?');
+  });
+
+  it('custom offline copy, English defaults, and away message on the empty state', async () => {
+    const b = fakeBackend({ app: { online: false }, settings: { offline_text: 'Tutup, buka lagi jam 8', away_message: 'Tinggalkan pesan ya!' } });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.status').textContent).toBe('Tutup, buka lagi jam 8');
+    expect($$('.msg').map((m) => m.textContent)).toEqual(['Toko SariHalo! Ada yang bisa kami bantu?', 'Tinggalkan pesan ya!']);
+    w.shutdown();
+
+    const en = fakeBackend({ app: { online: false } });
+    const m2 = mount(en, { locale: 'en' });
+    await until(() => !m2.host.hidden);
+    m2.w.open();
+    expect(m2.$('.status').textContent).toBe('Offline');
+    expect(m2.$('.msg.sys').textContent).toBe("We're offline right now. Leave a message and we'll reply as soon as we can.");
+  });
+
+  it('re-reads the app on open and every 5 minutes while open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const app: any = { online: true };
+      const b = fakeBackend({ app });
+      const { $, host, w } = mount(b);
+      await until(() => !host.hidden);
+      const gets = () => b.calls.filter((r) => r.method === 'GET' && r.path === '/v1/widget/session').length;
+      w.open();
+      expect(gets()).toBe(0); // just loaded at boot
+      w.close();
+      vi.setSystemTime(Date.now() + 60_000);
+      app.online = false;
+      w.open();
+      await until(() => $('.status').textContent === 'Sedang offline');
+      expect(gets()).toBe(1);
+      expect($('.msg.sys')).not.toBeNull();
+      app.online = true;
+      vi.advanceTimersByTime(300_000);
+      await until(() => $('.status').textContent === 'Biasanya membalas dalam beberapa menit');
+      expect(gets()).toBe(2);
+      expect($('.msg.sys')).toBeNull();
+      w.close();
+      vi.advanceTimersByTime(600_000);
+      expect(gets()).toBe(2); // stops while closed
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('page mode', () => {
+  it('fills the page, starts open, has no launcher and no close button without onClose', async () => {
+    const b = fakeBackend();
+    const ready = vi.fn();
+    const { $, host, w } = mount(b, { mode: 'page', onReady: ready });
+    await until(() => !host.hidden && ready.mock.calls.length === 1);
+    expect(host.getAttribute('data-mode')).toBe('page');
+    expect(w.isOpen()).toBe(true);
+    expect($('.panel').hidden).toBe(false);
+    expect($('.head .icon[aria-label="Tutup chat"]').hidden).toBe(true);
+    expect($('.label').hidden).toBe(true);
+    w.close();
+    w.toggle();
+    expect(w.isOpen()).toBe(true);
+    expect((host.shadowRoot as ShadowRoot).activeElement).toBeNull(); // no auto-focus (keyboard) on load
+  });
+
+  it('shows a close button that calls onClose', async () => {
+    const b = fakeBackend();
+    const onClose = vi.fn();
+    const { $, host, w } = mount(b, { mode: 'page', onClose });
+    await until(() => !host.hidden);
+    const btn = $('.head .icon[aria-label="Tutup chat"]');
+    expect(btn.hidden).toBe(false);
+    btn.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(w.isOpen()).toBe(true);
   });
 });

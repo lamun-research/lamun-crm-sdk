@@ -27,6 +27,15 @@ export interface WidgetOptions {
   shadow?: ShadowRootMode;
   /** Called whenever the unread count changes. */
   onUnreadChange?: (count: number) => void;
+  /**
+   * `launcher` (default): round button + floating panel. `page`: the panel fills the viewport,
+   * is always open and has no launcher (hosted chat page, app web views).
+   */
+  mode?: 'launcher' | 'page';
+  /** Page mode: shows a close button that calls this (e.g. to tell the host app to close the web view). */
+  onClose?: () => void;
+  /** Called once the first session has loaded and the widget is visible. */
+  onReady?: () => void;
 }
 
 export interface WidgetHandle {
@@ -51,16 +60,21 @@ interface Pending {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Readable text colour (black/white) on top of `hex`. */
-function fgFor(hex: string): string {
+/** Readable text colour on top of `hex`: white or near-black, whichever has more contrast (WCAG). */
+export function fgFor(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
   const ch = [n >> 16, (n >> 8) & 255, n & 255].map((v) => {
     v /= 255;
     return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
   });
-  const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
-  return L > 0.4 ? '#111827' : '#ffffff';
+  const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2] + 0.05;
+  return 1.05 / L >= L / 0.0589 ? '#ffffff' : '#111827'; // 0.0589 = luminance of #111827 + 0.05
 }
+
+const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v : d);
+const txt = (v: unknown, d: string) => (typeof v === 'string' && v) || d;
+/** Only absolute https URLs are used as image sources. */
+const httpsUrl = (v: unknown) => (typeof v === 'string' && /^https:\/\/[^\s"'<>\\]+$/i.test(v) ? v : '');
 
 const mid = (m: Message) => m.id;
 
@@ -96,31 +110,44 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   let emailNote = '';
   let lastUnread = -1;
   let sendChain: Promise<unknown> = Promise.resolve();
+  const page = opts.mode === 'page';
+  let quiet = false; // no auto-focus (initial open in page mode)
+  let appAt = 0; // last time the public app object was read
+  let appTimer: ReturnType<typeof setInterval> | undefined;
+  let badLogo = '';
 
   // ---- DOM
   const host = h('div', { 'data-lamun-crm': '', lang: opts.locale === 'en' ? 'en' : 'id' });
   host.hidden = true; // until the session tells us the colours/position
+  if (page) host.setAttribute('data-mode', 'page');
   const root = host.attachShadow({ mode: opts.shadow || 'closed' });
   const badge = h('span', { class: 'badge', hidden: true, 'aria-hidden': 'true' });
+  // Logo (header + launcher). Decorative: the title / launcher label carry the name.
+  const logos = [0, 0].map(() => h('img', { class: 'logo', alt: '', referrerpolicy: 'no-referrer', hidden: true, onerror: () => ((badLogo = logoSrc), showLogo('')) }));
+  let logoSrc = '';
+  const chatIcon = icon(ICONS.chat);
   const launcher = h(
     'button',
     { class: 'launcher', type: 'button', 'aria-label': t.open, 'aria-expanded': 'false', 'aria-controls': 'lc-panel', 'aria-haspopup': 'dialog', onclick: () => toggle() },
-    icon(ICONS.chat),
+    chatIcon,
+    logos[1],
     badge,
   );
+  const label = h('button', { class: 'label', type: 'button', tabindex: '-1', 'aria-hidden': 'true', hidden: true, onclick: () => toggle() });
   const title = h('h2', { id: 'lc-title' }, t.title);
-  const sub = h('p', null, t.greeting);
+  const sdot = h('span', { class: 'sdot' });
+  const stext = h('span');
   const back = h('button', { class: 'icon', type: 'button', 'aria-label': t.back, onclick: () => showList() }, icon(ICONS.back));
-  const closeBtn = h('button', { class: 'icon', type: 'button', 'aria-label': t.close, onclick: () => close() }, icon(ICONS.close));
+  const closeBtn = h('button', { class: 'icon', type: 'button', 'aria-label': t.close, hidden: page && !opts.onClose, onclick: () => close() }, icon(ICONS.close));
   const body = h('div', { class: 'body' });
   const panel = h(
     'div',
     { class: 'panel', id: 'lc-panel', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'lc-title', hidden: true },
-    h('div', { class: 'head' }, back, h('div', null, title, sub), closeBtn),
+    h('div', { class: 'head' }, back, logos[0], h('div', null, title, h('p', { class: 'status' }, sdot, stext)), closeBtn),
     body,
   );
   const live = h('div', { class: 'sr', 'aria-live': 'polite' });
-  append(root, [h('style', null, STYLES), panel, launcher, live]);
+  append(root, [h('style', null, STYLES), panel, h('div', { class: 'dock' }, label, launcher), live]);
 
   panel.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -159,18 +186,53 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
 
   // ---- helpers
   const settings = () => (info ? info.app.settings || {} : {});
+  const online = () => !info || info.app.online !== false; // older servers do not send it
+  const team = () => txt(settings().team_name, (info && info.app.name) || t.title);
+  const away = () => txt(settings().away_message, t.away);
+
+  function showLogo(u: string) {
+    if (u === badLogo) u = '';
+    logoSrc = u;
+    for (const l of logos) {
+      l.hidden = !u;
+      if (u && l.getAttribute('src') !== u) l.src = u;
+    }
+    chatIcon.toggleAttribute('hidden', !!u);
+  }
+
+  // The label is dropped when it does not fit next to the launcher (small screens).
+  const fitLabel = () => {
+    label.hidden = !label.textContent || page;
+    if (!label.hidden && label.scrollWidth > label.clientWidth + 1) label.hidden = true;
+  };
+  window.addEventListener('resize', fitLabel);
   const visibleThread = () => opened && view === 'thread' && cur && document.visibilityState !== 'hidden';
   const unread = () => convs.reduce((n, c) => n + (visibleThread() && c.id === cur ? 0 : c.contact_unread || 0), 0);
 
   function applySettings() {
     const s = settings();
-    const color = typeof s.color === 'string' && HEX.test(s.color) ? s.color : '#0f766e';
-    host.style.setProperty('--c', color);
-    host.style.setProperty('--fg', fgFor(color));
+    const color = hex(s.color, '#0f766e');
+    const ab = hex(s.agent_bubble_color, '');
+    const cb = hex(s.customer_bubble_color, color);
+    const vars: [string, string][] = [
+      ['--c', color],
+      ['--fg', fgFor(color)],
+      ['--cb', cb],
+      ['--cf', fgFor(cb)],
+      ['--ab', ab || '#fff'],
+      ['--af', fgFor(ab || '#ffffff')],
+      ['--abd', ab || '#e5e7eb'], // default white bubble gets a border
+    ];
+    for (const [k, v] of vars) host.style.setProperty(k, v);
     host.setAttribute('data-pos', s.position === 'left' ? 'left' : 'right');
-    title.textContent = (s.team_name as string) || (info && info.app.name) || t.title;
-    sub.textContent = (s.greeting as string) || t.greeting;
-    textarea.placeholder = (s.input_placeholder as string) || t.placeholder;
+    title.textContent = team();
+    const on = online();
+    sdot.className = 'sdot' + (on ? ' on' : '');
+    stext.textContent = on ? txt(s.online_text, t.online) : txt(s.offline_text, t.offline);
+    label.textContent = txt(s.launcher_label, '');
+    fitLabel();
+    showLogo(httpsUrl(info && info.app.logo_url));
+    textarea.placeholder = txt(s.input_placeholder, t.placeholder);
   }
 
   function updateBadge() {
@@ -229,7 +291,12 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         ),
       );
     }
-    body.replaceChildren(h('button', { class: 'primary', type: 'button', onclick: () => showThread(null) }, t.start), convs.length ? ul : h('p', { class: 'note' }, t.empty));
+    body.replaceChildren();
+    append(body, [
+      h('button', { class: 'primary', type: 'button', onclick: () => showThread(null) }, t.start),
+      !online() && h('p', { class: 'note away' }, away()),
+      convs.length ? ul : h('p', { class: 'note' }, t.empty),
+    ]);
     if (focusKey) ul.querySelectorAll('button').forEach((b) => b.getAttribute('data-id') === focusKey && b.focus());
   }
 
@@ -245,16 +312,15 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
 
   function renderThread() {
     if (body.firstChild !== log) body.replaceChildren(...thread);
-    const s = settings();
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const items: [string, () => HTMLElement, (el: HTMLElement) => void][] = [];
-    const team = (s.team_name as string) || (info && info.app.name) || t.title;
-    items.push(['greet', () => messageEl('greet', false, team, (s.greeting as string) || t.greeting), () => {}]);
+    const name = team();
+    items.push(['greet', () => messageEl('greet', false, name, txt(settings().greeting, t.greeting)), () => {}]);
     for (const m of (cur && msgs.get(cur)) || []) {
       const mine = m.author_type === 'contact';
       items.push([
         'm:' + m.id,
-        () => messageEl('m:' + m.id, mine, m.author_name || team, m.body),
+        () => messageEl('m:' + m.id, mine, m.author_name || name, m.body),
         (el) => {
           (el.lastChild as HTMLElement).textContent = when(m.created_at);
           el.classList.remove('failed');
@@ -275,6 +341,10 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
           );
         },
       ]);
+    }
+    if (!online()) {
+      const a = away();
+      items.push(['away', () => h('div', { class: 'msg sys' }, h('div', { class: 'bubble' }, a)), (el) => ((el.firstChild as HTMLElement).textContent = a)]);
     }
     // keyed reconcile: reuse nodes, insert new ones in place (only those get announced)
     const keep = new Set(items.map((i) => i[0]));
@@ -330,6 +400,19 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   }
 
   // ---- data
+  async function refreshApp() {
+    appAt = Date.now();
+    try {
+      const s = await client.session({ refresh: true });
+      if (dead) return;
+      info = s;
+      applySettings();
+      render();
+    } catch {
+      /* keep the last known state */
+    }
+  }
+
   let listTimer: ReturnType<typeof setTimeout> | undefined;
   async function refreshList() {
     try {
@@ -431,7 +514,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     cur = null;
     render();
     const first = body.querySelector<HTMLElement>('button');
-    if (first) first.focus();
+    if (first && !quiet) first.focus();
   }
 
   function showThread(id: string | null) {
@@ -443,7 +526,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       void loadNew(id);
       markRead(id);
     }
-    textarea.focus();
+    if (!quiet) textarea.focus();
   }
 
   function open() {
@@ -452,22 +535,30 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     panel.hidden = false;
     host.setAttribute('data-open', '');
     launcher.setAttribute('aria-expanded', 'true');
+    // re-read the app (online status, settings) on open and every 5 minutes while open
+    if (booted && Date.now() - appAt > 10000) void refreshApp();
+    clearInterval(appTimer);
+    appTimer = setInterval(refreshApp, 300000);
     if (view === 'thread' || convs.length === 0) showThread(view === 'thread' ? cur : null);
     else showList();
   }
 
   function close() {
+    if (page) return void (opts.onClose && opts.onClose());
     if (!opened) return;
+    clearInterval(appTimer);
     const hadFocus = root.activeElement != null;
     opened = false;
     panel.hidden = true;
     host.removeAttribute('data-open');
     launcher.setAttribute('aria-expanded', 'false');
     updateBadge();
+    fitLabel();
     if (hadFocus) launcher.focus();
   }
 
   function toggle() {
+    if (page) return;
     if (opened) close();
     else open();
   }
@@ -486,19 +577,24 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     try {
       info = await client.session();
     } catch (e) {
-      // identity_required: stay hidden until identify() succeeds.
-      if (!(e instanceof LamunError && e.code === 'identity_required') && typeof console !== 'undefined') console.warn('[Lamun CRM]', e);
+      // identity_required: stay hidden until identify(); session_expired (seeded token): until setToken().
+      if (!(e instanceof LamunError && /^(identity_required|session_expired)$/.test(e.code)) && typeof console !== 'undefined') console.warn('[Lamun CRM]', e);
       return;
     } finally {
       booting = false;
     }
     if (dead) return;
     booted = true;
-    applySettings();
+    appAt = Date.now();
     host.hidden = false;
+    applySettings();
     await refreshList();
-    if (!unsub && !dead) unsub = client.subscribe(onEvent);
-    if (opts.open) open();
+    if (dead) return;
+    if (!unsub) unsub = client.subscribe(onEvent);
+    quiet = page;
+    if (opts.open || page) open();
+    quiet = false;
+    if (opts.onReady) opts.onReady();
   }
 
   const offSession = client.onSession((s) => {
@@ -506,6 +602,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     if (!booted) return void boot();
     const changed = !info || info.contact.id !== s.contact.id;
     info = s;
+    appAt = Date.now();
     applySettings();
     if (changed) {
       // a different person (identify/logout): drop what the previous one saw
@@ -543,6 +640,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       if (dead) return;
       dead = true;
       clearTimeout(listTimer);
+      clearInterval(appTimer);
+      window.removeEventListener('resize', fitLabel);
       if (unsub) unsub();
       offSession();
       document.removeEventListener('visibilitychange', onVisible);

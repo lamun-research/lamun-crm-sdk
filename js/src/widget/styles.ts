@@ -1,7 +1,7 @@
 // Lives inside the shadow root: nothing here leaks to the host page and page CSS
 // cannot reach in (except inherited properties, which :host resets).
 export const CSS = `
-:host{all:initial;--c:#0f766e;--fg:#fff;position:fixed;z-index:2147483000;bottom:20px;right:20px;
+:host{all:initial;--c:#0f766e;--fg:#fff;--cb:var(--c);--cf:var(--fg);--ab:#fff;--af:#111827;--abd:#e5e7eb;position:fixed;z-index:2147483000;bottom:20px;right:20px;
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111827;color-scheme:light}
 :host([data-pos=left]){right:auto;left:20px}
 *{box-sizing:border-box}
@@ -11,10 +11,17 @@ button{cursor:pointer}
 :focus-visible{outline:2px solid var(--c);outline-offset:2px}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.launcher{position:relative;width:56px;height:56px;border:0;border-radius:50%;background:var(--c);color:var(--fg);
+.dock{display:flex;align-items:center;gap:10px}
+:host([data-pos=left]) .dock{flex-direction:row-reverse}
+.label{max-width:calc(100vw - 106px);padding:9px 16px;border:0;border-radius:20px;background:var(--c);color:var(--fg);
+font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+:host([data-open]) .label{display:none}
+.launcher{flex:none;overflow:visible;width:56px;height:56px;border:0;border-radius:50%;background:var(--c);color:var(--fg);
 display:grid;place-items:center;box-shadow:0 6px 20px rgba(0,0,0,.2);transition:transform .15s}
 .launcher:hover{transform:scale(1.05)}
 .launcher svg{width:26px;height:26px}
+.logo{flex:none;width:32px;height:32px;border-radius:8px;object-fit:cover;background:#fff}
+.launcher .logo{width:56px;height:56px;border-radius:50%}
 .badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;
 background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:20px;text-align:center}
 .panel{position:absolute;bottom:72px;right:0;width:370px;height:min(600px,calc(100vh - 110px));display:flex;
@@ -26,6 +33,9 @@ animation:in .18s ease-out}
 .head>div{flex:1;min-width:0}
 .head h2{margin:0;font-size:16px;font-weight:600}
 .head p{margin:2px 0 0;opacity:.9;font-size:13px}
+.status{display:flex;align-items:center;gap:6px}
+.sdot{width:8px;height:8px;border-radius:50%;background:#9ca3af;flex:none}
+.sdot.on{background:#22c55e}
 .icon{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:inherit;display:grid;place-items:center}
 .icon:hover{background:rgba(255,255,255,.18)}
 .body{flex:1;display:flex;flex-direction:column;min-height:0;background:#f9fafb}
@@ -43,8 +53,10 @@ animation:in .18s ease-out}
 .msg{max-width:82%;display:flex;flex-direction:column;align-items:flex-start}
 .msg.me{align-self:flex-end;align-items:flex-end}
 .who{font-size:12px;color:#6b7280;margin:0 4px 2px}
-.bubble{padding:8px 12px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08);white-space:pre-wrap;overflow-wrap:anywhere}
-.me .bubble{background:var(--c);color:var(--fg)}
+.bubble{padding:8px 12px;border-radius:14px;background:var(--ab);color:var(--af);border:1px solid var(--abd);white-space:pre-wrap;overflow-wrap:anywhere}
+.me .bubble{background:var(--cb);color:var(--cf);border-color:var(--cb)}
+.sys{align-self:center;max-width:90%;text-align:center}
+.sys .bubble{background:#f3f4f6;color:#374151;border-color:#e5e7eb;font-size:13px}
 .me.failed .bubble{opacity:.6}
 .bubble a{color:inherit;text-decoration:underline}
 .msg .meta{margin:2px 4px 0}
@@ -66,5 +78,7 @@ animation:in .18s ease-out}
 .panel{position:fixed;inset:0;width:auto;height:auto;border-radius:0}
 :host([data-open]) .launcher{display:none}
 }
+:host([data-mode=page]) .panel{position:fixed;inset:0;width:auto;height:auto;border-radius:0;box-shadow:none;animation:none}
+:host([data-mode=page]) .dock{display:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 `;

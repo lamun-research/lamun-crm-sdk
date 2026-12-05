@@ -8,5 +8,5 @@
     "rootDir": "src"
   },
   "include": ["src"],
-  "exclude": ["src/embed.ts"]
+  "exclude": ["src/embed.ts", "src/chat-entry.ts", "src/chat-page.ts"]
 }

@@ -14,6 +14,8 @@ export interface LamunCRMGlobal {
   toggle(): void;
   shutdown(): void;
   unreadCount(): number;
+  /** Resume with a visitor token created by the host app (hosted chat page). */
+  setToken(token: string): Promise<unknown>;
   q?: Args[];
   loaded?: boolean;
 }
@@ -47,7 +49,7 @@ export function install(win: any = window, extra: Partial<ClientOptions> = {}): 
   const boot = (opts: WidgetOptions) => {
     if (widget) return;
     if (!opts || !(opts.appKey || opts.client)) return warn('boot needs an appKey');
-    const client = opts.client || createClient({ ...extra, appKey: opts.appKey as string, ...defined({ baseUrl: opts.baseUrl, storage: opts.storage }) });
+    const client = opts.client || createClient({ ...extra, ...opts.clientOptions, appKey: opts.appKey as string, ...defined({ baseUrl: opts.baseUrl, storage: opts.storage }) });
     // identify() before mounting so the first session is already the verified one
     const q = waiting;
     waiting = [];
@@ -73,6 +75,7 @@ export function install(win: any = window, extra: Partial<ClientOptions> = {}): 
     open: () => void withWidget((w) => w.open()),
     close: () => void withWidget((w) => w.close()),
     toggle: () => void withWidget((w) => w.toggle()),
+    setToken: (tk: string) => withWidget((w) => w.client.setToken(tk)),
     unreadCount: () => (widget ? widget.unreadCount() : 0),
     shutdown: () => {
       if (widget) widget.shutdown({ logout: true });

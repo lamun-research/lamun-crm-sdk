@@ -27,6 +27,9 @@ const id = {
   emailInvalid: 'Alamat email tidak valid.',
   error: 'Tidak dapat terhubung. Coba lagi sebentar lagi.',
   loading: 'Memuat…',
+  online: 'Biasanya membalas dalam beberapa menit',
+  offline: 'Sedang offline',
+  away: 'Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya.',
 };
 
 export type Strings = typeof id;
@@ -58,6 +61,9 @@ const en: Strings = {
   emailInvalid: 'That email address is not valid.',
   error: 'Cannot connect. Please try again shortly.',
   loading: 'Loading…',
+  online: 'Usually replies in a few minutes',
+  offline: 'Offline',
+  away: "We're offline right now. Leave a message and we'll reply as soon as we can.",
 };
 
 export const strings = (l?: Locale): Strings => (l === 'en' ? en : id);
