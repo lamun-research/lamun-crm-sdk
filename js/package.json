@@ -1,0 +1,52 @@
+{
+  "name": "@lamun/crm",
+  "version": "0.1.0",
+  "description": "Lamun CRM JavaScript SDK: headless client, embeddable chat widget, and server helpers",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/lib/index.cjs",
+  "module": "./dist/lib/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/lib/index.js",
+      "require": "./dist/lib/index.cjs"
+    },
+    "./widget": {
+      "types": "./dist/types/widget/index.d.ts",
+      "import": "./dist/lib/widget.js",
+      "require": "./dist/lib/widget.cjs"
+    },
+    "./server": {
+      "types": "./dist/types/server/index.d.ts",
+      "node": {
+        "import": "./dist/lib/server.js",
+        "require": "./dist/lib/server.cjs"
+      }
+    },
+    "./widget.js": "./dist/widget.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "vite build && vite build -c vite.widget.config.ts && tsc -p tsconfig.build.json && node scripts/size.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  }
+}
