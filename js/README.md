@@ -1,4 +1,4 @@
-# @lamun/crm
+# @lamun.my.id/crm-js
 
 SDK JavaScript untuk **Lamun CRM**: widget chat yang bisa ditempel di situs mana pun, klien
 headless untuk browser/web seluler, dan helper server untuk Node.js.
@@ -6,9 +6,9 @@ headless untuk browser/web seluler, dan helper server untuk Node.js.
 | Entry | Untuk | Isi |
 |---|---|---|
 | `https://crm.lamun.id/widget.js` | Tag `<script>` di situs | Widget siap pakai + `window.LamunCRM` |
-| `@lamun/crm` | Browser / web seluler | `createClient()` (headless, tanpa UI) |
-| `@lamun/crm/widget` | Aplikasi yang memakai bundler | `mountWidget()` |
-| `@lamun/crm/server` | Server Node.js 18+ | `userHash()`, `verifyWebhook()`, `ServerClient` |
+| `@lamun.my.id/crm-js` | Browser / web seluler | `createClient()` (headless, tanpa UI) |
+| `@lamun.my.id/crm-js/widget` | Aplikasi yang memakai bundler | `mountWidget()` |
+| `@lamun.my.id/crm-js/server` | Server Node.js 18+ | `userHash()`, `verifyWebhook()`, `ServerClient` |
 
 Tanpa dependensi runtime. Kontrak HTTP lengkap ada di `lamun-crm-backend/docs/API.md`.
 
@@ -67,14 +67,14 @@ Method `window.LamunCRM`:
 ### Lewat npm
 
 ```bash
-npm install @lamun/crm
+npm install @lamun.my.id/crm-js
 ```
 
 > Paket belum dipublikasikan ke npm. Sampai saat itu, pasang dari folder lokal:
 > `npm install ../lamun-crm-sdk/js` (jalankan `npm run build` di folder ini lebih dulu).
 
 ```js
-import { mountWidget } from '@lamun/crm/widget';
+import { mountWidget } from '@lamun.my.id/crm-js/widget';
 
 const widget = mountWidget({ appKey: 'pk_live_…', locale: 'id' });
 widget.open();
@@ -98,7 +98,7 @@ browser itu digabung ke kontak terverifikasi.
 
 ```js
 import express from 'express';
-import { userHash } from '@lamun/crm/server';
+import { userHash } from '@lamun.my.id/crm-js/server';
 
 const app = express();
 
@@ -170,7 +170,7 @@ LamunCRM('track', 'checkout', { total: 150000, metode: 'qris' });
 Dari server (untuk user mana pun, berdasarkan id user Anda):
 
 ```js
-import { ServerClient } from '@lamun/crm/server';
+import { ServerClient } from '@lamun.my.id/crm-js/server';
 const crm = new ServerClient({ secretKey: process.env.LAMUN_CRM_SECRET_KEY });
 await crm.track('user-42', 'langganan.diperpanjang', { paket: 'pro' });
 ```
@@ -182,7 +182,7 @@ Nama event: `[A-Za-z0-9_.:-]`, maksimal 64 karakter. Properti: maksimal 30 kunci
 Untuk membangun UI chat sendiri (React, Vue, Flutter web view, dll.):
 
 ```js
-import { createClient, LamunError } from '@lamun/crm';
+import { createClient, LamunError } from '@lamun.my.id/crm-js';
 
 const crm = createClient({ appKey: 'pk_live_…' }); // baseUrl bawaan https://crm.lamun.id
 
@@ -236,7 +236,7 @@ try {
 ## Widget dari npm (`mountWidget`)
 
 ```js
-import { mountWidget } from '@lamun/crm/widget';
+import { mountWidget } from '@lamun.my.id/crm-js/widget';
 
 const widget = mountWidget({
   appKey: 'pk_live_…',
@@ -260,7 +260,7 @@ dirender sebagai teks; hanya URL `http(s)` yang dijadikan tautan
 
 ```jsx
 import { useEffect } from 'react';
-import { mountWidget } from '@lamun/crm/widget';
+import { mountWidget } from '@lamun.my.id/crm-js/widget';
 
 export function LamunChat({ user }) {
   useEffect(() => {
@@ -274,7 +274,7 @@ export function LamunChat({ user }) {
 
 - Pasang sekali di komponen paling atas (layout), bukan di setiap halaman.
 - Next.js / SSR: widget butuh `document`, jadi panggil hanya di `useEffect` atau muat komponen
-  dengan `dynamic(() => import(...), { ssr: false })`. `@lamun/crm/server` hanya untuk route
+  dengan `dynamic(() => import(...), { ssr: false })`. `@lamun.my.id/crm-js/server` hanya untuk route
   handler / server action.
 - React StrictMode menjalankan effect dua kali saat development; `shutdown()` di cleanup
   membuatnya aman.
@@ -286,7 +286,7 @@ export function LamunChat({ user }) {
 ```vue
 <script setup>
 import { onMounted, onBeforeUnmount } from 'vue';
-import { mountWidget } from '@lamun/crm/widget';
+import { mountWidget } from '@lamun.my.id/crm-js/widget';
 
 let widget;
 onMounted(() => { widget = mountWidget({ appKey: import.meta.env.VITE_LAMUN_CRM_KEY }); });
@@ -308,7 +308,7 @@ jadi verifikasi sebelum JSON di-parse. Balas `2xx` dalam 10 detik; jika tidak, p
 
 ```js
 import express from 'express';
-import { verifyWebhook } from '@lamun/crm/server';
+import { verifyWebhook } from '@lamun.my.id/crm-js/server';
 
 app.post('/webhooks/lamun-crm', express.raw({ type: 'application/json' }), (req, res) => {
   const ok = verifyWebhook(req.body, req.get('Lamun-Signature'), process.env.LAMUN_CRM_WEBHOOK_SECRET);
@@ -347,7 +347,7 @@ Route::post('/webhooks/lamun-crm', function (Illuminate\Http\Request $request) {
 ## API server (`ServerClient`)
 
 ```js
-import { ServerClient } from '@lamun/crm/server';
+import { ServerClient } from '@lamun.my.id/crm-js/server';
 
 const crm = new ServerClient({ secretKey: process.env.LAMUN_CRM_SECRET_KEY });
 
