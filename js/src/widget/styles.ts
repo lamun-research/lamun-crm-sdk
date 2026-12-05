@@ -16,12 +16,12 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .label{max-width:calc(100vw - 106px);padding:9px 16px;border:0;border-radius:20px;background:var(--c);color:var(--fg);
 font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 :host([data-open]) .label{display:none}
-.launcher{flex:none;overflow:visible;width:56px;height:56px;border:0;border-radius:50%;background:var(--c);color:var(--fg);
+.launcher{flex:none;position:relative;padding:0;overflow:visible;width:56px;height:56px;border:0;border-radius:50%;background:var(--c);color:var(--fg);
 display:grid;place-items:center;box-shadow:0 6px 20px rgba(0,0,0,.2);transition:transform .15s}
 .launcher:hover{transform:scale(1.05)}
 .launcher svg{width:26px;height:26px}
 .logo{flex:none;width:32px;height:32px;border-radius:8px;object-fit:cover;background:#fff}
-.launcher .logo{width:56px;height:56px;border-radius:50%}
+.launcher .logo{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
 .badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;
 background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:20px;text-align:center}
 .panel{position:absolute;bottom:72px;right:0;width:370px;height:min(600px,calc(100vh - 110px));display:flex;
