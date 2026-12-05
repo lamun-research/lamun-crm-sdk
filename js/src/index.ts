@@ -1,5 +1,5 @@
 export { createClient, DEFAULT_BASE_URL } from './client';
-export type { ClientOptions, IdentifyInput, LamunClient, MessagesQuery, SendOptions, SubscribeOptions } from './client';
+export type { ClientOptions, IdentifyInput, PlatformOptions, LamunClient, MessagesQuery, SendOptions, SubscribeOptions } from './client';
 export { LamunError } from './errors';
 export { createSSEParser } from './sse';
 export type { SSEMessage, SSEParser } from './sse';

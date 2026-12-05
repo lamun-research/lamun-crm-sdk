@@ -45,11 +45,25 @@ export interface Message {
 
 /** App `settings` (all optional) as configured in the CRM app. */
 export interface AppSettings {
+  /** Main colour `#rrggbb` (header, launcher, send button). */
   color?: string;
+  /** Bubbles from the team/bot, `#rrggbb`. */
+  agent_bubble_color?: string;
+  /** Bubbles from the visitor, `#rrggbb`. */
+  customer_bubble_color?: string;
   position?: 'right' | 'left';
+  /** Header title. */
   team_name?: string;
+  /** Text next to the round launcher; "" = icon only. */
+  launcher_label?: string;
   greeting?: string;
+  /** Header status line while online / offline. */
+  online_text?: string;
+  offline_text?: string;
+  /** Shown at the end of the thread while offline. */
   away_message?: string;
+  availability?: 'auto' | 'online' | 'offline';
+  office_hours?: { timezone: string; days: Record<string, [string, string][]> };
   input_placeholder?: string;
   ask_email?: boolean;
   [key: string]: unknown;
@@ -57,8 +71,13 @@ export interface AppSettings {
 
 export interface PublicApp {
   name: string;
+  platform?: 'web' | 'mobile' | 'desktop';
   settings: AppSettings;
   identity_required: boolean;
+  /** Computed by the server at request time. Absent on older servers (treat as online). */
+  online?: boolean;
+  /** App logo (https), or null. */
+  logo_url?: string | null;
 }
 
 /** Widget-visible contact (`{id, name, email, verified}`). */

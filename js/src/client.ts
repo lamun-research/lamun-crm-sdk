@@ -1,9 +1,18 @@
 import { LamunError, errorFromResponse } from './errors';
 import { createSSEParser, type SSEParser } from './sse';
-import { defaultStorage, randomId, safe, type StorageLike } from './storage';
+import { defaultStorage, memoryStorage, randomId, safe, type StorageLike } from './storage';
 import type { Conversation, Message, SessionInfo, StreamEvent, WidgetContact } from './types';
 
 export const DEFAULT_BASE_URL = 'https://crm.lamun.id';
+
+/**
+ * Native / desktop app identity, sent as `X-Lamun-*` headers on every `/v1/widget/*` request.
+ * Only for apps whose CRM integration is `mobile` or `desktop`; never set it on a website.
+ */
+export type PlatformOptions =
+  | { os: 'windows' | 'macos' | 'linux'; appId: string }
+  | { os: 'android'; appId: string; /** Signing-certificate SHA-256 or SHA-1 (hex, colons optional). */ cert: string }
+  | { os: 'ios'; appId: string; /** Apple Team ID, when known. */ teamId?: string };
 
 export interface ClientOptions {
   /** Publishable key, `pk_live_…`. */
@@ -14,6 +23,17 @@ export interface ClientOptions {
   storage?: StorageLike;
   /** Custom fetch (tests, React Native polyfills). Default: global fetch. */
   fetch?: typeof fetch;
+  /** Mobile / desktop app identity (adds `X-Lamun-Platform`, `X-Lamun-App-Id`, …). */
+  platform?: PlatformOptions;
+  /**
+   * Use this visitor token (`vt_…`) created elsewhere, e.g. by the host app of a web view.
+   * The client then never creates sessions itself: when the token is rejected (`401
+   * session_expired`) it calls `onSessionExpired` and waits for `setToken()`. Without an explicit
+   * `storage`, nothing is persisted.
+   */
+  token?: string;
+  /** Called when a seeded `token` is rejected. Provide a fresh one with `client.setToken()`. */
+  onSessionExpired?: () => void;
 }
 
 export interface IdentifyInput {
@@ -66,6 +86,8 @@ export interface LamunClient {
   onSession(listener: (info: SessionInfo | null) => void): () => void;
   /** A fresh client_id for idempotent sends. */
   newClientId(): string;
+  /** Switches to a visitor token created elsewhere (resume after `onSessionExpired`). */
+  setToken(token: string): Promise<SessionInfo>;
 }
 
 const SESSION_CODES = ['session_expired', 'session_required'];
@@ -85,6 +107,22 @@ function clean<T extends object>(o: T): Partial<T> {
   return out;
 }
 
+const OS = ['windows', 'macos', 'linux', 'android', 'ios'];
+
+function platformHeaders(p?: PlatformOptions): Record<string, string> {
+  const hd: Record<string, string> = {};
+  if (!p) return hd;
+  if (OS.indexOf(p.os) < 0 || !p.appId) throw new LamunError(0, 'invalid', 'platform needs a valid os and appId');
+  hd['X-Lamun-Platform'] = p.os;
+  hd['X-Lamun-App-Id'] = p.appId;
+  if (p.os === 'android') {
+    if (!p.cert) throw new LamunError(0, 'invalid', 'android platform needs cert');
+    hd['X-Lamun-App-Cert'] = p.cert;
+  }
+  if (p.os === 'ios' && p.teamId) hd['X-Lamun-Team-Id'] = p.teamId;
+  return hd;
+}
+
 /** Creates a headless Lamun CRM client for browsers and mobile web views. */
 export function createClient(o: ClientOptions): LamunClient {
   if (!o || !o.appKey) throw new LamunError(0, 'invalid', 'appKey is required');
@@ -93,11 +131,13 @@ export function createClient(o: ClientOptions): LamunClient {
   const baseUrl = (o.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const fetchImpl = o.fetch || globalThis.fetch;
   const f: typeof fetch = (input, init) => fetchImpl(input, init);
-  const store = safe(o.storage || defaultStorage());
+  const external = typeof o.token === 'string';
+  const ph = platformHeaders(o.platform);
+  const store = safe(o.storage || (external ? memoryStorage() : defaultStorage()));
   const key = (n: string) => 'lamun_crm:' + appKey + ':' + n;
 
   let anonId = '';
-  let token = store.getItem(key('token'));
+  let token = external ? o.token || null : store.getItem(key('token'));
   let uid = store.getItem(key('uid')) || ''; // external id the stored token belongs to ('' = anonymous)
   let identity: IdentifyInput | null = null;
   let dirty = false;
@@ -112,7 +152,7 @@ export function createClient(o: ClientOptions): LamunClient {
   anonId = store.getItem(key('anon_id')) || '';
   if (!anonId) rotateAnon();
 
-  const setToken = (t: string | null, u = '', fp = '') => {
+  const saveToken = (t: string | null, u = '', fp = '') => {
     token = t;
     uid = t ? u : '';
     for (const [n, v] of [['token', t], ['uid', u], ['fp', fp]] as const) {
@@ -156,7 +196,8 @@ export function createClient(o: ClientOptions): LamunClient {
         if (!dirty && token === t) return t;
         continue;
       }
-      if (token && !dirty) return token;
+      if (token && (!dirty || external)) return token;
+      if (external) throw new LamunError(401, 'session_expired', 'no visitor token');
       const p: Promise<string> = createSession().finally(() => {
         if (inflight === p) inflight = null;
       });
@@ -171,7 +212,7 @@ export function createClient(o: ClientOptions): LamunClient {
     // A dead token of a verified user without identify() in this page: start over
     // anonymously with a fresh anon_id (the old one was merged into that user).
     if (!user && uid) {
-      setToken(null);
+      saveToken(null);
       rotateAnon();
     }
     const body: Record<string, unknown> = { app_key: appKey, anon_id: anonId };
@@ -189,7 +230,7 @@ export function createClient(o: ClientOptions): LamunClient {
     try {
       res = await call(baseUrl + '/v1/widget/session', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...ph, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
       if (!res.ok) throw await errorFromResponse(res);
@@ -202,26 +243,36 @@ export function createClient(o: ClientOptions): LamunClient {
       anonId = j.anon_id;
       store.setItem(key('anon_id'), anonId);
     }
-    setToken(j.token, user ? user.id : '', user ? fingerprint(JSON.stringify(user)) : '');
+    saveToken(j.token, user ? user.id : '', user ? fingerprint(JSON.stringify(user)) : '');
     info = { contact: j.contact, app: j.app };
     emit();
     return j.token;
   };
 
   const dropToken = (used: string) => {
-    if (token === used) setToken(null);
+    if (token !== used) return;
+    saveToken(null);
+    if (external && o.onSessionExpired) {
+      try {
+        o.onSessionExpired();
+      } catch (e) {
+        setTimeout(() => {
+          throw e;
+        });
+      }
+    }
   };
 
   const req = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
     const t = await ensureSession();
-    const headers: Record<string, string> = { Authorization: 'Bearer ' + t };
+    const headers: Record<string, string> = { ...ph, Authorization: 'Bearer ' + t };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await call(baseUrl + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!res.ok) {
       const err = await errorFromResponse(res);
       if (res.status === 401 && !retried && SESSION_CODES.indexOf(err.code) >= 0) {
         dropToken(t);
-        return req<T>(method, path, body, true);
+        if (!external) return req<T>(method, path, body, true);
       }
       throw err;
     }
@@ -295,7 +346,7 @@ export function createClient(o: ClientOptions): LamunClient {
           if (stopped) return;
           const c = (ctrl = new AbortController());
           const res = await f(baseUrl + '/v1/widget/stream', {
-            headers: { Authorization: 'Bearer ' + t, Accept: 'text/event-stream' },
+            headers: { ...ph, Authorization: 'Bearer ' + t, Accept: 'text/event-stream' },
             cache: 'no-store',
             signal: c.signal,
           });
@@ -360,13 +411,25 @@ export function createClient(o: ClientOptions): LamunClient {
     session,
     subscribe,
 
+    async setToken(t) {
+      if (!t) throw new LamunError(0, 'invalid', 'setToken() needs a token');
+      identity = null;
+      dirty = false;
+      saveToken(t);
+      info = null;
+      info = await req<SessionInfo>('GET', '/v1/widget/session');
+      emit();
+      return info;
+    },
+
     identify(user) {
+      if (external) return Promise.reject(new LamunError(0, 'invalid', 'identify() is not available with a seeded token'));
       if (!user || !user.id || !user.userHash) {
         return Promise.reject(new LamunError(0, 'invalid', 'identify() needs id and userHash'));
       }
       if (uid && uid !== user.id) {
         // Another user signed in on this device: never reuse their session or anon history.
-        setToken(null);
+        saveToken(null);
         rotateAnon();
         info = null;
       }
@@ -385,7 +448,7 @@ export function createClient(o: ClientOptions): LamunClient {
       identity = null;
       dirty = false;
       info = null;
-      setToken(null);
+      saveToken(null);
       rotateAnon();
       emit();
     },
