@@ -399,3 +399,11 @@ describe('page mode', () => {
     expect(w.isOpen()).toBe(true);
   });
 });
+
+describe('host visibility', () => {
+  it('keeps the hidden host hidden despite all:initial on :host', async () => {
+    const { CSS } = await import('../src/widget/styles');
+    const css = CSS;
+    expect(css).toContain(':host([hidden]){display:none!important}');
+  });
+});

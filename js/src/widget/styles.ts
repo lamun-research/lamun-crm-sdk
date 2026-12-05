@@ -3,6 +3,7 @@
 export const CSS = `
 :host{all:initial;--c:#0f766e;--fg:#fff;--cb:var(--c);--cf:var(--fg);--ab:#fff;--af:#111827;--abd:#e5e7eb;position:fixed;z-index:2147483000;bottom:20px;right:20px;
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111827;color-scheme:light}
+:host([hidden]){display:none!important}
 :host([data-pos=left]){right:auto;left:20px}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
