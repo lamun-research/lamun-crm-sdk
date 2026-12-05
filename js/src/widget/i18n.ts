@@ -1,0 +1,63 @@
+export type Locale = 'id' | 'en';
+
+const id = {
+  open: 'Buka chat',
+  close: 'Tutup chat',
+  back: 'Kembali ke daftar percakapan',
+  title: 'Hubungi kami',
+  greeting: 'Halo! Ada yang bisa kami bantu?',
+  start: 'Kirim pesan baru',
+  list: 'Percakapan Anda',
+  empty: 'Belum ada percakapan.',
+  placeholder: 'Tulis pesan…',
+  input: 'Pesan',
+  send: 'Kirim',
+  sending: 'Mengirim…',
+  failed: 'Gagal terkirim.',
+  retry: 'Coba lagi',
+  you: 'Anda',
+  closed: 'Selesai',
+  unread: 'pesan belum dibaca',
+  newFrom: 'Pesan baru dari',
+  emailAsk: 'Tinggalkan email Anda agar kami bisa membalas saat Anda tidak sedang online.',
+  email: 'Email',
+  save: 'Simpan',
+  later: 'Nanti saja',
+  emailSaved: 'Terima kasih! Kami akan membalas ke',
+  emailInvalid: 'Alamat email tidak valid.',
+  error: 'Tidak dapat terhubung. Coba lagi sebentar lagi.',
+  loading: 'Memuat…',
+};
+
+export type Strings = typeof id;
+
+const en: Strings = {
+  open: 'Open chat',
+  close: 'Close chat',
+  back: 'Back to conversations',
+  title: 'Contact us',
+  greeting: 'Hi! How can we help?',
+  start: 'Send us a message',
+  list: 'Your conversations',
+  empty: 'No conversations yet.',
+  placeholder: 'Write a message…',
+  input: 'Message',
+  send: 'Send',
+  sending: 'Sending…',
+  failed: 'Not delivered.',
+  retry: 'Retry',
+  you: 'You',
+  closed: 'Resolved',
+  unread: 'unread messages',
+  newFrom: 'New message from',
+  emailAsk: 'Leave your email so we can reply when you are offline.',
+  email: 'Email',
+  save: 'Save',
+  later: 'Not now',
+  emailSaved: 'Thanks! We will reply to',
+  emailInvalid: 'That email address is not valid.',
+  error: 'Cannot connect. Please try again shortly.',
+  loading: 'Loading…',
+};
+
+export const strings = (l?: Locale): Strings => (l === 'en' ? en : id);

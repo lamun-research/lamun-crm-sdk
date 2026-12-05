@@ -1,0 +1,70 @@
+// Lives inside the shadow root: nothing here leaks to the host page and page CSS
+// cannot reach in (except inherited properties, which :host resets).
+export const CSS = `
+:host{all:initial;--c:#0f766e;--fg:#fff;position:fixed;z-index:2147483000;bottom:20px;right:20px;
+font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111827;color-scheme:light}
+:host([data-pos=left]){right:auto;left:20px}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+button,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.launcher{position:relative;width:56px;height:56px;border:0;border-radius:50%;background:var(--c);color:var(--fg);
+display:grid;place-items:center;box-shadow:0 6px 20px rgba(0,0,0,.2);transition:transform .15s}
+.launcher:hover{transform:scale(1.05)}
+.launcher svg{width:26px;height:26px}
+.badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;
+background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:20px;text-align:center}
+.panel{position:absolute;bottom:72px;right:0;width:370px;height:min(600px,calc(100vh - 110px));display:flex;
+flex-direction:column;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);
+animation:in .18s ease-out}
+:host([data-pos=left]) .panel{right:auto;left:0}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.head{display:flex;align-items:flex-start;gap:8px;padding:16px;background:var(--c);color:var(--fg)}
+.head>div{flex:1;min-width:0}
+.head h2{margin:0;font-size:16px;font-weight:600}
+.head p{margin:2px 0 0;opacity:.9;font-size:13px}
+.icon{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:inherit;display:grid;place-items:center}
+.icon:hover{background:rgba(255,255,255,.18)}
+.body{flex:1;display:flex;flex-direction:column;min-height:0;background:#f9fafb}
+.list{flex:1;overflow:auto;margin:0;padding:8px;list-style:none}
+.list button{width:100%;display:flex;gap:8px;align-items:center;text-align:left;padding:12px;border:0;border-radius:10px;background:#fff;margin-bottom:6px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.list button:hover{background:#f3f4f6}
+.list .pv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .unread .pv{font-weight:600}
+.meta{font-size:12px;color:#6b7280}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;background:#e5e7eb;color:#374151}
+.note{padding:16px;color:#6b7280;text-align:center}
+.primary{margin:12px;padding:10px 14px;border:0;border-radius:10px;background:var(--c);color:var(--fg);font-weight:600}
+.log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:82%;display:flex;flex-direction:column;align-items:flex-start}
+.msg.me{align-self:flex-end;align-items:flex-end}
+.who{font-size:12px;color:#6b7280;margin:0 4px 2px}
+.bubble{padding:8px 12px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08);white-space:pre-wrap;overflow-wrap:anywhere}
+.me .bubble{background:var(--c);color:var(--fg)}
+.me.failed .bubble{opacity:.6}
+.bubble a{color:inherit;text-decoration:underline}
+.msg .meta{margin:2px 4px 0}
+.link{border:0;background:none;padding:0;color:var(--c);text-decoration:underline;font-size:12px}
+.ask{margin:0 12px 8px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.ask p{margin:0 0 8px}
+.ask .row{display:flex;gap:6px}
+.ask input{flex:1;min-width:0;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;background:#fff}
+.ask button[type=submit]{border:0;border-radius:8px;padding:8px 12px;background:var(--c);color:var(--fg)}
+.err{color:#b91c1c;font-size:12px;margin:6px 0 0}
+.composer{display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e5e7eb;background:#fff}
+.composer textarea{flex:1;resize:none;max-height:120px;min-height:40px;padding:9px 12px;border:1px solid #d1d5db;border-radius:12px;background:#fff;outline:0}
+.composer textarea:focus{border-color:var(--c)}
+.composer .icon{width:40px;height:40px;border-radius:12px;background:var(--c);color:var(--fg)}
+.composer .icon:hover{background:var(--c);filter:brightness(1.1)}
+@media (max-width:480px){
+:host{bottom:16px;right:16px}
+:host([data-pos=left]){left:16px}
+.panel{position:fixed;inset:0;width:auto;height:auto;border-radius:0}
+:host([data-open]) .launcher{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+`;
