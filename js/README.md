@@ -70,9 +70,6 @@ Method `window.LamunCRM`:
 npm install @lamun.my.id/crm-js
 ```
 
-> Paket belum dipublikasikan ke npm. Sampai saat itu, pasang dari folder lokal:
-> `npm install ../lamun-crm-sdk/js` (jalankan `npm run build` di folder ini lebih dulu).
-
 ```js
 import { mountWidget } from '@lamun.my.id/crm-js/widget';
 
