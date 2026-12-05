@@ -85,103 +85,96 @@ function clean<T extends object>(o: T): Partial<T> {
   return out;
 }
 
-class Client implements LamunClient {
-  readonly appKey: string;
-  readonly baseUrl: string;
-  private f: typeof fetch;
-  private s: StorageLike;
-  private k: (name: string) => string;
-  private anonId: string;
-  private token: string | null;
-  private uid: string; // external id the stored token belongs to ('' = anonymous)
-  private identity: IdentifyInput | null = null;
-  private dirty = false;
-  private info: SessionInfo | null = null;
-  private inflight: Promise<string> | null = null;
-  private listeners = new Set<(info: SessionInfo | null) => void>();
+/** Creates a headless Lamun CRM client for browsers and mobile web views. */
+export function createClient(o: ClientOptions): LamunClient {
+  if (!o || !o.appKey) throw new LamunError(0, 'invalid', 'appKey is required');
+  // Closure state (not class fields) keeps the widget.js bundle small after minification.
+  const appKey = o.appKey;
+  const baseUrl = (o.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const fetchImpl = o.fetch || globalThis.fetch;
+  const f: typeof fetch = (input, init) => fetchImpl(input, init);
+  const store = safe(o.storage || defaultStorage());
+  const key = (n: string) => 'lamun_crm:' + appKey + ':' + n;
 
-  constructor(o: ClientOptions) {
-    if (!o || !o.appKey) throw new LamunError(0, 'invalid', 'appKey is required');
-    this.appKey = o.appKey;
-    this.baseUrl = (o.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
-    const f = o.fetch || globalThis.fetch;
-    this.f = (input, init) => f(input, init);
-    this.s = safe(o.storage || defaultStorage());
-    const prefix = 'lamun_crm:' + o.appKey + ':';
-    this.k = (n) => prefix + n;
-    this.anonId = this.s.getItem(this.k('anon_id')) || this.rotateAnon();
-    this.token = this.s.getItem(this.k('token'));
-    this.uid = this.s.getItem(this.k('uid')) || '';
-  }
+  let anonId = '';
+  let token = store.getItem(key('token'));
+  let uid = store.getItem(key('uid')) || ''; // external id the stored token belongs to ('' = anonymous)
+  let identity: IdentifyInput | null = null;
+  let dirty = false;
+  let info: SessionInfo | null = null;
+  let inflight: Promise<string> | null = null;
+  const listeners = new Set<(info: SessionInfo | null) => void>();
 
-  private rotateAnon(): string {
-    this.anonId = randomId(32);
-    this.s.setItem(this.k('anon_id'), this.anonId);
-    return this.anonId;
-  }
+  const rotateAnon = () => {
+    anonId = randomId(32);
+    store.setItem(key('anon_id'), anonId);
+  };
+  anonId = store.getItem(key('anon_id')) || '';
+  if (!anonId) rotateAnon();
 
-  private setToken(token: string | null, uid = '', fp = '') {
-    this.token = token;
-    this.uid = token ? uid : '';
-    if (token) {
-      this.s.setItem(this.k('token'), token);
-      this.s.setItem(this.k('uid'), uid);
-      this.s.setItem(this.k('fp'), fp);
-    } else {
-      this.s.removeItem(this.k('token'));
-      this.s.removeItem(this.k('uid'));
-      this.s.removeItem(this.k('fp'));
+  const setToken = (t: string | null, u = '', fp = '') => {
+    token = t;
+    uid = t ? u : '';
+    for (const [n, v] of [['token', t], ['uid', u], ['fp', fp]] as const) {
+      if (t) store.setItem(key(n), v as string);
+      else store.removeItem(key(n));
     }
-  }
+  };
 
-  private emit() {
-    for (const l of Array.from(this.listeners)) {
+  const emit = () => {
+    for (const l of Array.from(listeners)) {
       try {
-        l(this.info);
+        l(info);
       } catch (e) {
         setTimeout(() => {
           throw e;
         });
       }
     }
-  }
+  };
 
-  onSession(listener: (info: SessionInfo | null) => void) {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
-  }
+  const onSession = (l: (info: SessionInfo | null) => void) => {
+    listeners.add(l);
+    return () => void listeners.delete(l);
+  };
 
-  newClientId() {
-    return 'c_' + randomId(22);
-  }
+  const newClientId = () => 'c_' + randomId(22);
+
+  const call = async (url: string, init: RequestInit): Promise<Response> => {
+    try {
+      return await f(url, init);
+    } catch (e) {
+      throw new LamunError(0, 'network_error', (e as Error)?.message);
+    }
+  };
 
   /** Returns a valid token, creating a session when there is none or identity changed. */
-  private async ensureSession(): Promise<string> {
+  const ensureSession = async (): Promise<string> => {
     for (;;) {
-      if (this.inflight) {
-        const t = await this.inflight;
-        if (!this.dirty && this.token === t) return t;
+      if (inflight) {
+        const t = await inflight;
+        if (!dirty && token === t) return t;
         continue;
       }
-      if (this.token && !this.dirty) return this.token;
-      const p: Promise<string> = this.createSession().finally(() => {
-        if (this.inflight === p) this.inflight = null;
+      if (token && !dirty) return token;
+      const p: Promise<string> = createSession().finally(() => {
+        if (inflight === p) inflight = null;
       });
-      this.inflight = p;
+      inflight = p;
       return p;
     }
-  }
+  };
 
-  private async createSession(): Promise<string> {
-    const user = this.identity;
-    this.dirty = false;
+  const createSession = async (): Promise<string> => {
+    const user = identity;
+    dirty = false;
     // A dead token of a verified user without identify() in this page: start over
     // anonymously with a fresh anon_id (the old one was merged into that user).
-    if (!user && this.uid) {
-      this.setToken(null);
-      this.rotateAnon();
+    if (!user && uid) {
+      setToken(null);
+      rotateAnon();
     }
-    const body: Record<string, unknown> = { app_key: this.appKey, anon_id: this.anonId };
+    const body: Record<string, unknown> = { app_key: appKey, anon_id: anonId };
     if (user) {
       body.user = clean({
         id: user.id,
@@ -194,62 +187,49 @@ class Client implements LamunClient {
     }
     let res: Response;
     try {
-      res = await this.f(this.baseUrl + '/v1/widget/session', {
+      res = await call(baseUrl + '/v1/widget/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      if (!res.ok) throw await errorFromResponse(res);
     } catch (e) {
-      if (user) this.dirty = true;
-      throw new LamunError(0, 'network_error', (e as Error)?.message);
-    }
-    if (!res.ok) {
-      const err = await errorFromResponse(res);
-      if (user && err.retryable) this.dirty = true;
-      throw err;
+      if (user && (e as LamunError).retryable) dirty = true;
+      throw e;
     }
     const j = await res.json();
-    if (!user && typeof j.anon_id === 'string' && j.anon_id !== this.anonId) {
-      this.anonId = j.anon_id;
-      this.s.setItem(this.k('anon_id'), j.anon_id);
+    if (!user && typeof j.anon_id === 'string' && j.anon_id !== anonId) {
+      anonId = j.anon_id;
+      store.setItem(key('anon_id'), anonId);
     }
-    this.setToken(j.token, user ? user.id : '', user ? fingerprint(JSON.stringify(user)) : '');
-    this.info = { contact: j.contact, app: j.app };
-    this.emit();
+    setToken(j.token, user ? user.id : '', user ? fingerprint(JSON.stringify(user)) : '');
+    info = { contact: j.contact, app: j.app };
+    emit();
     return j.token;
-  }
+  };
 
-  private dropToken(used: string) {
-    if (this.token === used) this.setToken(null, '');
-  }
+  const dropToken = (used: string) => {
+    if (token === used) setToken(null);
+  };
 
-  private async req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
-    const token = await this.ensureSession();
-    const headers: Record<string, string> = { Authorization: 'Bearer ' + token };
+  const req = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
+    const t = await ensureSession();
+    const headers: Record<string, string> = { Authorization: 'Bearer ' + t };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    let res: Response;
-    try {
-      res = await this.f(this.baseUrl + path, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch (e) {
-      throw new LamunError(0, 'network_error', (e as Error)?.message);
-    }
+    const res = await call(baseUrl + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!res.ok) {
       const err = await errorFromResponse(res);
       if (res.status === 401 && !retried && SESSION_CODES.indexOf(err.code) >= 0) {
-        this.dropToken(token);
-        return this.req<T>(method, path, body, true);
+        dropToken(t);
+        return req<T>(method, path, body, true);
       }
       throw err;
     }
     if (res.status === 202 || res.status === 204) return undefined as T;
     return (await res.json()) as T;
-  }
+  };
 
-  private async retrying<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  const retrying = async <T>(fn: () => Promise<T>, retries = 2): Promise<T> => {
     for (let attempt = 0; ; attempt++) {
       try {
         return await fn();
@@ -258,87 +238,17 @@ class Client implements LamunClient {
         await sleep(400 * 2 ** attempt);
       }
     }
-  }
+  };
 
-  identify(user: IdentifyInput): Promise<SessionInfo> {
-    if (!user || !user.id || !user.userHash) {
-      return Promise.reject(new LamunError(0, 'invalid', 'identify() needs id and userHash'));
-    }
-    if (this.uid && this.uid !== user.id) {
-      // Another user signed in on this device: never reuse their session or anon history.
-      this.setToken(null);
-      this.rotateAnon();
-      this.info = null;
-    }
-    this.identity = user;
-    const same = this.token && this.uid === user.id && this.s.getItem(this.k('fp')) === fingerprint(JSON.stringify(user));
-    if (!same) this.dirty = true;
-    return this.session().catch((e) => {
-      if (this.identity === user && e instanceof LamunError && !e.retryable) {
-        this.identity = null;
-        this.dirty = false;
-      }
-      throw e;
-    });
-  }
+  const conv = (id: string) => '/v1/widget/conversations/' + encodeURIComponent(id);
 
-  logout() {
-    this.identity = null;
-    this.dirty = false;
-    this.info = null;
-    this.setToken(null);
-    this.rotateAnon();
-    this.emit();
-  }
+  const session = async (opts: { refresh?: boolean } = {}): Promise<SessionInfo> => {
+    await ensureSession();
+    if (!info || opts.refresh) info = await req<SessionInfo>('GET', '/v1/widget/session');
+    return info;
+  };
 
-  async session(opts: { refresh?: boolean } = {}): Promise<SessionInfo> {
-    await this.ensureSession();
-    if (!this.info || opts.refresh) {
-      this.info = await this.req<SessionInfo>('GET', '/v1/widget/session');
-    }
-    return this.info;
-  }
-
-  async conversations() {
-    return (await this.req<{ conversations: Conversation[] }>('GET', '/v1/widget/conversations')).conversations || [];
-  }
-
-  startConversation(body: string, opts: SendOptions = {}) {
-    const client_id = opts.clientId || this.newClientId();
-    return this.retrying(
-      () => this.req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }),
-      opts.retries,
-    );
-  }
-
-  async messages(conversationId: string, q: MessagesQuery = {}) {
-    const p: string[] = [];
-    for (const k of ['after', 'before', 'limit'] as const) if (q[k] != null) p.push(k + '=' + encodeURIComponent(String(q[k])));
-    const path = '/v1/widget/conversations/' + encodeURIComponent(conversationId) + '/messages' + (p.length ? '?' + p.join('&') : '');
-    return (await this.req<{ messages: Message[] }>('GET', path)).messages || [];
-  }
-
-  async send(conversationId: string, body: string, opts: SendOptions = {}) {
-    const client_id = opts.clientId || this.newClientId();
-    const path = '/v1/widget/conversations/' + encodeURIComponent(conversationId) + '/messages';
-    return (await this.retrying(() => this.req<{ message: Message }>('POST', path, { body, client_id }), opts.retries)).message;
-  }
-
-  markRead(conversationId: string) {
-    return this.req<void>('POST', '/v1/widget/conversations/' + encodeURIComponent(conversationId) + '/read');
-  }
-
-  async updateContact(fields: { name?: string; email?: string; phone?: string }) {
-    const { contact } = await this.req<{ contact: WidgetContact }>('PATCH', '/v1/widget/contact', clean({ name: fields.name, email: fields.email, phone: fields.phone }));
-    if (this.info) this.info = { ...this.info, contact };
-    return contact;
-  }
-
-  track(name: string, properties?: Record<string, unknown>) {
-    return this.req<void>('POST', '/v1/widget/events', properties ? { name, properties } : { name });
-  }
-
-  subscribe(handler: (ev: StreamEvent) => void, opts: SubscribeOptions = {}): () => void {
+  const subscribe = (handler: (ev: StreamEvent) => void, opts: SubscribeOptions = {}): (() => void) => {
     const min = opts.minDelayMs ?? 1000;
     const max = opts.maxDelayMs ?? 30000;
     let stopped = false;
@@ -363,8 +273,13 @@ class Client implements LamunClient {
         });
       }
     };
+    const backoff = () => {
+      const base = Math.max(min, hint ?? min);
+      const d = Math.min(max, base * 2 ** attempt++);
+      return Math.round(d * (0.75 + Math.random() * 0.5));
+    };
     // A new token (identify, logout, re-created session) restarts the stream at once.
-    const off = this.onSession(() => {
+    const off = onSession(() => {
       restart = true;
       if (ctrl) ctrl.abort();
       if (wake) wake();
@@ -375,22 +290,19 @@ class Client implements LamunClient {
         let reconnect = false;
         let parser: SSEParser | null = null;
         try {
-          const token = await this.ensureSession();
+          const t = await ensureSession();
           restart = false;
           if (stopped) return;
           const c = (ctrl = new AbortController());
-          const res = await this.f(this.baseUrl + '/v1/widget/stream', {
-            headers: { Authorization: 'Bearer ' + token, Accept: 'text/event-stream' },
+          const res = await f(baseUrl + '/v1/widget/stream', {
+            headers: { Authorization: 'Bearer ' + t, Accept: 'text/event-stream' },
             cache: 'no-store',
             signal: c.signal,
           });
           if (!res.ok) {
             const err = await errorFromResponse(res);
-            if (res.status === 401 && SESSION_CODES.indexOf(err.code) >= 0) {
-              this.dropToken(token);
-            } else if (!err.retryable) {
-              stopped = true; // permanent: origin_not_allowed, identity_required, unknown_app …
-            }
+            if (res.status === 401 && SESSION_CODES.indexOf(err.code) >= 0) dropToken(t);
+            else if (!err.retryable) stopped = true; // permanent: origin_not_allowed, identity_required, unknown_app …
             throw err;
           }
           if (!res.body) throw new LamunError(0, 'stream_unsupported', 'streaming responses are not supported here');
@@ -421,9 +333,7 @@ class Client implements LamunClient {
           }
         } catch (e) {
           if (stopped && !(e instanceof LamunError)) return; // unsubscribed
-          if (!reconnect && !restart) {
-            if (opts.onError) opts.onError(e);
-          }
+          if (!reconnect && !restart && opts.onError) opts.onError(e);
         }
         if (parser) hint = parser.retry() ?? hint;
         if (stopped) break;
@@ -433,12 +343,6 @@ class Client implements LamunClient {
       off();
     };
 
-    const backoff = () => {
-      const base = Math.max(min, hint ?? min);
-      const d = Math.min(max, base * 2 ** attempt++);
-      return Math.round(d * (0.75 + Math.random() * 0.5));
-    };
-
     void run();
     return () => {
       stopped = true;
@@ -446,10 +350,78 @@ class Client implements LamunClient {
       if (ctrl) ctrl.abort();
       if (wake) wake();
     };
-  }
-}
+  };
 
-/** Creates a headless Lamun CRM client for browsers and mobile web views. */
-export function createClient(options: ClientOptions): LamunClient {
-  return new Client(options);
+  return {
+    appKey,
+    baseUrl,
+    onSession,
+    newClientId,
+    session,
+    subscribe,
+
+    identify(user) {
+      if (!user || !user.id || !user.userHash) {
+        return Promise.reject(new LamunError(0, 'invalid', 'identify() needs id and userHash'));
+      }
+      if (uid && uid !== user.id) {
+        // Another user signed in on this device: never reuse their session or anon history.
+        setToken(null);
+        rotateAnon();
+        info = null;
+      }
+      identity = user;
+      if (!(token && uid === user.id && store.getItem(key('fp')) === fingerprint(JSON.stringify(user)))) dirty = true;
+      return session().catch((e) => {
+        if (identity === user && e instanceof LamunError && !e.retryable) {
+          identity = null;
+          dirty = false;
+        }
+        throw e;
+      });
+    },
+
+    logout() {
+      identity = null;
+      dirty = false;
+      info = null;
+      setToken(null);
+      rotateAnon();
+      emit();
+    },
+
+    async conversations() {
+      return (await req<{ conversations: Conversation[] }>('GET', '/v1/widget/conversations')).conversations || [];
+    },
+
+    startConversation(body, opts = {}) {
+      const client_id = opts.clientId || newClientId();
+      return retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }), opts.retries);
+    },
+
+    async messages(conversationId, q = {}) {
+      const p: string[] = [];
+      for (const k of ['after', 'before', 'limit'] as const) if (q[k] != null) p.push(k + '=' + encodeURIComponent(String(q[k])));
+      return (await req<{ messages: Message[] }>('GET', conv(conversationId) + '/messages' + (p.length ? '?' + p.join('&') : ''))).messages || [];
+    },
+
+    async send(conversationId, body, opts = {}) {
+      const client_id = opts.clientId || newClientId();
+      return (await retrying(() => req<{ message: Message }>('POST', conv(conversationId) + '/messages', { body, client_id }), opts.retries)).message;
+    },
+
+    markRead(conversationId) {
+      return req<void>('POST', conv(conversationId) + '/read');
+    },
+
+    async updateContact(fields) {
+      const { contact } = await req<{ contact: WidgetContact }>('PATCH', '/v1/widget/contact', clean({ name: fields.name, email: fields.email, phone: fields.phone }));
+      if (info) info = { ...info, contact };
+      return contact;
+    },
+
+    track(name, properties) {
+      return req<void>('POST', '/v1/widget/events', properties ? { name, properties } : { name });
+    },
+  };
 }

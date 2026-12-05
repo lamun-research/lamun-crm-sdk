@@ -5,7 +5,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: false,
-    target: 'es2019',
+    target: 'es2020',
     minify: 'esbuild',
     sourcemap: false,
     lib: {
