@@ -5,9 +5,9 @@ Client SDKs for Lamun CRM (messenger + customer data). The backend HTTP contract
 
 | Folder | Package | Status |
 |---|---|---|
-| [`js/`](js/) | `@lamun.my.id/crm-js`: headless browser client, embeddable chat widget (`widget.js`), Node server helpers | Ready |
-| `dart/` | Flutter / Dart client | Planned |
-| `kotlin/` | Android client | Planned |
+| [`js/`](js/) | `@lamun.my.id/crm-js`: website widget (`widget.js`), headless client (web, Electron, Tauri, React Native, Capacitor), Node server helpers | Ready |
+| [`flutter/`](flutter/) | `lamun_crm`: Flutter SDK for Android and iOS (validated handshake + hosted chat page) | Ready, not yet on pub.dev |
+| `kotlin/`, `swift/` | Native Android / iOS SDKs | Planned |
 | `php/` | Server helpers (`user_hash`, webhook verification, server API) | Planned |
 
 Quick start for the JS package:
