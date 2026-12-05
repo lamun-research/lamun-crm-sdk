@@ -62,6 +62,7 @@ Method `window.LamunCRM`:
 | `track(nama, properti?)` | Mencatat event untuk pengunjung saat ini |
 | `open()` / `close()` / `toggle()` | Membuka/menutup panel |
 | `unreadCount()` | Jumlah pesan belum dibaca |
+| `setToken('vt_…')` | Melanjutkan dengan token pengunjung baru dari aplikasi host (halaman chat ter-host, lihat di bawah) |
 | `shutdown()` | Melepas widget **dan menghapus sesi** (token + `anon_id` baru). Panggil saat user logout |
 
 ### Lewat npm
@@ -219,6 +220,13 @@ Perilaku penting:
   reconnect otomatis dengan backoff, langsung tersambung ulang saat menerima event `reconnect`
   atau saat sesi berganti (identify/logout). Error permanen (mis. `403 origin_not_allowed`)
   menghentikan loop dan dilaporkan ke `onError`.
+- `createClient({ appKey, token: 'vt_…', onSessionExpired })` memakai token pengunjung yang dibuat
+  di tempat lain (misalnya oleh aplikasi native pemilik web view). Dalam mode ini SDK **tidak pernah
+  membuat sesi sendiri** dan `identify()` ditolak: jika token ditolak (`401 session_expired`),
+  `onSessionExpired` dipanggil sekali, permintaan gagal dengan `LamunError`, lalu klien menunggu
+  `crm.setToken('vt_baru')`. Tanpa `storage` eksplisit, token tidak disimpan ke `localStorage`.
+- `crm.setToken(token)` mengganti token, membaca ulang `GET /v1/widget/session`, memberi tahu
+  `onSession`, dan menyambungkan ulang stream.
 - Semua kegagalan dilempar sebagai `LamunError` dengan `status` (HTTP, `0` untuk jaringan) dan
   `code` (mis. `identity_invalid`, `rate_limited`, `invalid`, `not_found`).
 
@@ -246,12 +254,43 @@ widget.shutdown({ logout: true });
 ```
 
 Widget berada di dalam Shadow DOM tertutup: CSS situs tidak memengaruhi widget dan sebaliknya.
-Warna, posisi (`right`/`left`), `team_name`, `greeting`, `input_placeholder`, dan `ask_email`
-diambil dari pengaturan app di Lamun CRM. Di layar < 480 px panel tampil layar penuh. Esc
+Di layar < 480 px panel tampil layar penuh. Esc
 menutup panel dan fokus kembali ke tombol peluncur; pesan baru diumumkan ke pembaca layar
 (`role="log"`), dan animasi dimatikan saat `prefers-reduced-motion` aktif. Isi pesan selalu
 dirender sebagai teks; hanya URL `http(s)` yang dijadikan tautan
 (`target="_blank" rel="noopener noreferrer"`).
+
+### Tampilan dan jam online
+
+Semua diatur di pengaturan app di Lamun CRM (`settings`); yang kosong memakai bawaan:
+
+| Pengaturan | Bawaan | Dipakai untuk |
+|---|---|---|
+| `color` | `#0f766e` | Header, tombol peluncur, tombol kirim |
+| `agent_bubble_color` | putih bergaris tepi | Gelembung pesan dari tim/bot |
+| `customer_bubble_color` | = `color` | Gelembung pesan pengunjung |
+| `team_name` | nama app | Judul di header |
+| `launcher_label` | kosong (ikon saja) | Teks di samping tombol bulat, mis. "Chat dengan kami". Disembunyikan jika tidak muat (layar kecil) |
+| `greeting` | "Halo! Ada yang bisa kami bantu?" | Gelembung pertama di setiap percakapan |
+| `online_text` | "Biasanya membalas dalam beberapa menit" | Baris status (titik hijau) saat online |
+| `offline_text` | "Sedang offline" | Baris status (titik abu-abu) saat offline |
+| `away_message` | "Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya." | Gelembung sistem di akhir percakapan selama offline |
+| `position`, `input_placeholder`, `ask_email` | `right`, "Tulis pesan…", `false` | |
+
+Warna teks (putih atau gelap) di header, peluncur, dan gelembung dipilih otomatis dari kontras
+warnanya. Logo app (`logo_url`, hanya URL `https`) tampil di header dan menggantikan ikon chat di
+tombol peluncur. Status `online` dihitung server (`availability` + `office_hours`); widget membaca
+ulang `GET /v1/widget/session` setiap kali panel dibuka dan tiap 5 menit selama panel terbuka.
+
+### Mode halaman (`mode: 'page'`)
+
+```js
+mountWidget({ appKey: 'pk_live_…', mode: 'page', onClose: () => tutupLayar(), onReady: () => {} });
+```
+
+Panel memenuhi seluruh layar, selalu terbuka, tanpa tombol peluncur. Tombol tutup hanya muncul jika
+`onClose` diberikan (dan memanggil `onClose`, bukan menyembunyikan panel). `onReady` dipanggil
+setelah sesi pertama berhasil dimuat. Cocok untuk layar "Bantuan" di dalam aplikasi atau web view.
 
 ### React
 
@@ -292,6 +331,89 @@ onBeforeUnmount(() => widget?.shutdown());
 ```
 
 Nuxt: bungkus dengan `<ClientOnly>` atau taruh di plugin `*.client.ts`.
+
+## Aplikasi desktop dan mobile (`platform`)
+
+Setiap integrasi di Lamun CRM punya platform tetap: `web`, `mobile`, atau `desktop`. Situs web
+cukup memakai `widget.js` (yang dicek adalah `Origin` browser). Aplikasi desktop dan mobile memakai
+SDK dengan opsi `platform`, sehingga setiap permintaan `/v1/widget/*` membawa header
+`X-Lamun-Platform` dan `X-Lamun-App-Id` (plus `X-Lamun-App-Cert` untuk Android dan
+`X-Lamun-Team-Id` untuk iOS):
+
+```js
+import { createClient } from '@lamun.my.id/crm-js';
+import { mountWidget } from '@lamun.my.id/crm-js/widget';
+
+const platform = { os: 'windows', appId: 'com.toko.desktop' }; // 'windows' | 'macos' | 'linux'
+const crm = createClient({ appKey: 'pk_live_…', platform });
+// atau widget siap pakai:
+mountWidget({ appKey: 'pk_live_…', clientOptions: { platform } });
+
+// React Native / Capacitor (aplikasi mobile):
+createClient({ appKey, platform: { os: 'android', appId: 'com.toko.app', cert: 'AB:CD:…' } }); // SHA-256 atau SHA-1 sertifikat penandatangan
+createClient({ appKey, platform: { os: 'ios', appId: 'com.toko.app', teamId: 'ABCDE12345' } }); // teamId opsional
+```
+
+`appId` (dan `cert` / `teamId`) harus sama dengan yang didaftarkan di integrasi CRM. Tag script
+`widget.js` tidak mendukung `platform`: browser selalu platform web. Validasi ini mencegah
+penyalahgunaan kunci publik secara iseng, bukan bukti identitas; perlindungan data user tetap
+`identity_required` + `user_hash`.
+
+### Electron
+
+Muat UI dari protokol kustom (mis. `app://toko/index.html`), **bukan `file://`**: halaman
+`file://` mengirim `Origin: null`, yang selalu ditolak.
+
+```js
+// main process
+const path = require('node:path');
+const { app, protocol, net } = require('electron');
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+app.whenReady().then(() => {
+  protocol.handle('app', (req) => net.fetch('file://' + path.join(__dirname, 'dist', new URL(req.url).pathname)));
+  // win.loadURL('app://toko/index.html');
+});
+```
+
+Di renderer, tentukan `os` dari `process.platform` (lewat preload): `win32` → `windows`,
+`darwin` → `macos`, `linux` → `linux`. Lalu tambahkan origin `app://toko` (dan
+`http://localhost:<port>` selama development) ke **origin web view** integrasi desktop di CRM.
+
+### Tauri
+
+Origin web view Tauri adalah `tauri://localhost` (macOS, Linux) dan `http://tauri.localhost`
+(Windows; `https://tauri.localhost` jika `useHttpsScheme` aktif). Tambahkan origin yang dipakai ke
+integrasi desktop di CRM, dan pakai `identifier` dari `tauri.conf.json` sebagai `appId`.
+
+## Halaman chat ter-host (`chat.html`)
+
+Untuk SDK native (Flutter, Android, iOS) yang menampilkan chat di web view:
+
+```
+https://crm.lamun.id/chat.html#app_key=pk_live_…&token=vt_…&locale=id
+```
+
+- Aplikasi native membuat sesi sendiri (`POST /v1/widget/session` dengan header platform), lalu
+  membuka halaman ini dengan token di fragmen (`#`, tidak pernah terkirim ke server). Halaman membaca
+  fragmen sekali lalu menghapusnya dengan `history.replaceState`.
+- Halaman memuat `/widget.js` dalam mode halaman dan **tidak pernah membuat sesi sendiri**. Tanpa
+  token, halaman menampilkan "Sesi chat tidak ditemukan. Buka lagi dari aplikasi."
+- Pesan ke aplikasi host dikirim sebagai string JSON lewat `window.LamunCRMBridge.postMessage`
+  (Flutter `JavaScriptChannel`, Android `addJavascriptInterface`) atau
+  `window.webkit.messageHandlers.LamunCRMBridge.postMessage` (iOS):
+
+| Pesan | Kapan |
+|---|---|
+| `{"type":"ready"}` | Sesi berhasil dimuat dan chat tampil |
+| `{"type":"session_expired"}` | Token ditolak; buat sesi baru lalu panggil `setToken` |
+| `{"type":"unread","count":n}` | Jumlah pesan belum dibaca berubah |
+| `{"type":"close"}` | User menekan tombol tutup (hanya tampil jika bridge ada) |
+
+- Setelah membuat sesi baru, aplikasi host memanggil
+  `window.LamunCRM('setToken', 'vt_…')` (mis. lewat `runJavaScript`) dan chat tersambung lagi.
+
+Berkasnya ada di paket sebagai `@lamun.my.id/crm-js/chat.html` (`dist/chat.html`): satu skrip inline
+kecil dengan CSP berbasis hash, tanpa dependensi selain `/widget.js` dari origin yang sama.
 
 ## Webhook
 
@@ -380,7 +502,8 @@ Tambahkan juga origin situs Anda ke `allowed_origins` app di Lamun CRM.
 npm install
 npm test            # vitest (happy-dom untuk widget)
 npm run typecheck
-npm run build       # dist/lib/* (ESM + CJS), dist/types/*, dist/widget.js (IIFE)
+npm run build       # dist/lib/* (ESM + CJS), dist/types/*, dist/widget.js (IIFE), dist/chat.html
 ```
 
-`dist/widget.js` adalah berkas yang disajikan di `https://crm.lamun.id/widget.js`.
+`dist/widget.js` dan `dist/chat.html` adalah berkas yang disajikan di
+`https://crm.lamun.id/widget.js` dan `https://crm.lamun.id/chat.html`.

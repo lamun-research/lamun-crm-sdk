@@ -1,6 +1,6 @@
 {
   "name": "@lamun.my.id/crm-js",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lamun CRM JavaScript SDK: headless client, embeddable chat widget, and server helpers",
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,7 @@
       }
     },
     "./widget.js": "./dist/widget.js",
+    "./chat.html": "./dist/chat.html",
     "./package.json": "./package.json"
   },
   "files": [
@@ -43,7 +44,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "vite build && vite build -c vite.widget.config.ts && tsc -p tsconfig.build.json && node scripts/size.mjs",
+    "build": "vite build && vite build -c vite.widget.config.ts && tsc -p tsconfig.build.json && node scripts/chat-html.mjs && node scripts/size.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run typecheck && npm test && npm run build"

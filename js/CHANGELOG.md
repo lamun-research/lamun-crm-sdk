@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0]
+
+- Widget appearance from app `settings`: `agent_bubble_color`, `customer_bubble_color`, `team_name`
+  as the header title, `launcher_label` (text pill next to the launcher, hidden when it does not
+  fit), app logo (`logo_url`, https only) in the header and launcher, text colours chosen by contrast.
+- Online/offline status line (`online_text` / `offline_text`) and `away_message` bubble while
+  offline. The app is re-read when the panel opens and every 5 minutes while it is open.
+- `createClient({ platform })` for mobile/desktop apps: sends `X-Lamun-Platform`, `X-Lamun-App-Id`,
+  `X-Lamun-App-Cert` (Android) and `X-Lamun-Team-Id` (iOS) on every `/v1/widget/*` request.
+- Seeded visitor tokens: `createClient({ token, onSessionExpired })` never creates sessions itself;
+  `client.setToken()` resumes. `window.LamunCRM('setToken', …)` in widget.js.
+- `mountWidget({ mode: 'page', onClose, onReady })`: full-page, always-open chat without a launcher.
+- `dist/chat.html` (`@lamun.my.id/crm-js/chat.html`): hosted chat page for native SDK web views
+  (fragment token, `LamunCRMBridge` messages `ready`, `session_expired`, `unread`, `close`).
+- The header status line replaces the greeting under the title; the greeting stays the first bubble.
+
 ## [0.1.0]
 
 - Initial release of the `@lamun.my.id/crm-js` package for Lamun CRM (https://crm.lamun.id).
