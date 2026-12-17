@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.2.0]
 
 - Pre-chat form: app setting `prechat` (`name` / `email` / `phone`, each `optional` or
   `required`) asks anonymous visitors for their details before the first message. Verified
@@ -10,8 +10,6 @@ All notable changes to this project will be documented in this file.
 - `setContact({ name, email, phone })` on the widget handle and `window.LamunCRM('setContact', …)`
   for anonymous visitors whose details the host page already knows.
 - `WidgetContact.phone` (sent by the server since 2026-12-17).
-
-## [0.2.0]
 
 - Widget appearance from app `settings`: `agent_bubble_color`, `customer_bubble_color`, `team_name`
   as the header title, `launcher_label` (text pill next to the launcher, hidden when it does not
