@@ -497,6 +497,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         if (cur === null && view === 'thread') cur = id;
         p.conv = id;
         mergeMessages(id, [r.message]);
+        // A reply can arrive before the first send returns the conversation ID.
+        void loadNew(id);
       } else {
         const m = await client.send(p.conv, p.body, { clientId: p.k });
         mergeMessages(p.conv, [m]);
