@@ -30,6 +30,14 @@ const id = {
   online: 'Biasanya membalas dalam beberapa menit',
   offline: 'Sedang offline',
   away: 'Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya.',
+  preIntro: 'Sebelum mulai, isi data berikut supaya kami bisa menghubungimu.',
+  preName: 'Nama',
+  preEmail: 'Email',
+  prePhone: 'Nomor HP',
+  optional: 'opsional',
+  preStart: 'Mulai chat',
+  preRequired: 'Lengkapi kolom yang wajib diisi.',
+  phoneInvalid: 'Nomor HP tidak valid.',
 };
 
 export type Strings = typeof id;
@@ -64,6 +72,14 @@ const en: Strings = {
   online: 'Usually replies in a few minutes',
   offline: 'Offline',
   away: "We're offline right now. Leave a message and we'll reply as soon as we can.",
+  preIntro: 'Before we start, tell us how to reach you.',
+  preName: 'Name',
+  preEmail: 'Email',
+  prePhone: 'Phone number',
+  optional: 'optional',
+  preStart: 'Start chat',
+  preRequired: 'Please fill in the required fields.',
+  phoneInvalid: 'That phone number is not valid.',
 };
 
 export const strings = (l?: Locale): Strings => (l === 'en' ? en : id);

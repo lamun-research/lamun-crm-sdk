@@ -1,7 +1,7 @@
 import { createClient, type ClientOptions, type IdentifyInput, type LamunClient } from '../client';
 import { LamunError } from '../errors';
-import type { StorageLike } from '../storage';
-import type { Conversation, Message, SessionInfo, StreamEvent } from '../types';
+import { defaultStorage, safe, type StorageLike } from '../storage';
+import type { Conversation, Message, PrechatField, SessionInfo, StreamEvent, WidgetContact } from '../types';
 import { ICONS, append, h, icon, linkify } from './dom';
 import { strings, type Locale } from './i18n';
 import { CSS as STYLES } from './styles';
@@ -45,6 +45,8 @@ export interface WidgetHandle {
   toggle(): void;
   isOpen(): boolean;
   identify(user: IdentifyInput): Promise<SessionInfo>;
+  /** Name/email/phone of an anonymous visitor (e.g. from your own form). Rejects for verified users. */
+  setContact(fields: { name?: string; email?: string; phone?: string }): Promise<WidgetContact>;
   track(name: string, properties?: Record<string, unknown>): Promise<void>;
   unreadCount(): number;
   /** Removes the widget and stops realtime. Pass `{ logout: true }` on user sign-out. */
@@ -77,6 +79,20 @@ const txt = (v: unknown, d: string) => (typeof v === 'string' && v) || d;
 const httpsUrl = (v: unknown) => (typeof v === 'string' && /^https:\/\/[^\s"'<>\\]+$/i.test(v) ? v : '');
 
 const mid = (m: Message) => m.id;
+
+type PreKey = 'name' | 'email' | 'phone';
+const PRE_KEYS: PreKey[] = ['name', 'email', 'phone'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^[0-9+()\-. ]{3,40}$/; // same rule as the server
+
+/** Enabled pre-chat fields from the app settings, in display order. */
+export function prechatFields(settings: Record<string, unknown>): [PreKey, PrechatField][] {
+  const p = settings.prechat as Record<string, unknown> | undefined;
+  if (!p || typeof p !== 'object') return [];
+  const out: [PreKey, PrechatField][] = [];
+  for (const k of PRE_KEYS) if (p[k] === 'optional' || p[k] === 'required') out.push([k, p[k] as PrechatField]);
+  return out;
+}
 
 /** Mounts the Lamun CRM chat widget (launcher bubble + panel) inside a Shadow DOM. */
 export function mountWidget(opts: WidgetOptions): WidgetHandle {
@@ -115,6 +131,9 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   let appAt = 0; // last time the public app object was read
   let appTimer: ReturnType<typeof setInterval> | undefined;
   let badLogo = '';
+  const kv = safe(opts.storage || defaultStorage());
+  const preDoneKey = (id: string) => 'lamun_crm_prechat:' + id;
+  let preSig = ''; // fields + contact the current form was built for
 
   // ---- DOM
   const host = h('div', { 'data-lamun-crm': '', lang: opts.locale === 'en' ? 'en' : 'id' });
@@ -166,7 +185,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     textarea,
     h('button', { class: 'icon', type: 'submit', 'aria-label': t.send }, icon(ICONS.send)),
   );
-  const thread = [log, ask, composer];
+  const pre = h('form', { class: 'pre', novalidate: true });
+
   const grow = () => {
     textarea.style.height = 'auto';
     textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
@@ -310,8 +330,82 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     return el;
   }
 
+  const val = (c: WidgetContact, k: PreKey) => String((c as unknown as Record<string, unknown>)[k] || '').trim();
+
+  /** Anonymous visitor who still has to fill the pre-chat form before writing. */
+  function prechatNeeded(): boolean {
+    const c = info && info.contact;
+    const fields = prechatFields(settings());
+    if (!c || c.verified || !fields.length) return false;
+    if (fields.some(([k, need]) => need === 'required' && !val(c, k))) return true;
+    if (fields.every(([k]) => val(c, k))) return false;
+    return kv.getItem(preDoneKey(c.id)) !== '1';
+  }
+
+  function renderPre() {
+    const c = info && info.contact;
+    const fields = prechatFields(settings());
+    const sig = JSON.stringify([c && c.id, fields]);
+    if (sig === preSig && pre.firstChild) return;
+    preSig = sig;
+    const label: Record<PreKey, string> = { name: t.preName, email: t.preEmail, phone: t.prePhone };
+    const attrs: Record<PreKey, Record<string, string>> = {
+      name: { type: 'text', autocomplete: 'name', maxlength: '120' },
+      email: { type: 'email', autocomplete: 'email', maxlength: '254', inputmode: 'email' },
+      phone: { type: 'tel', autocomplete: 'tel', maxlength: '40', inputmode: 'tel' },
+    };
+    const inputs = new Map<PreKey, HTMLInputElement>();
+    const err = h('p', { class: 'err', role: 'alert', hidden: true });
+    const btn = h('button', { type: 'submit' }, t.preStart);
+    const rows = fields.map(([k, need]) => {
+      const input = h('input', { ...attrs[k], id: 'lc-pre-' + k, name: k, required: need === 'required' }) as HTMLInputElement;
+      if (c) input.value = val(c, k);
+      inputs.set(k, input);
+      return [h('label', { for: 'lc-pre-' + k }, label[k], need === 'optional' ? h('span', null, ` (${t.optional})`) : null), input];
+    });
+    pre.replaceChildren(h('p', null, t.preIntro), ...rows.flat(), err, btn);
+    pre.onsubmit = async (e) => {
+      e.preventDefault();
+      const show = (msg: string, bad?: HTMLInputElement) => {
+        err.hidden = false;
+        err.textContent = msg;
+        inputs.forEach((i) => i.removeAttribute('aria-invalid'));
+        if (bad) (bad.setAttribute('aria-invalid', 'true'), bad.focus());
+      };
+      const out: { name?: string; email?: string; phone?: string } = {};
+      for (const [k, need] of fields) {
+        const input = inputs.get(k) as HTMLInputElement;
+        const v = input.value.trim();
+        if (!v) {
+          if (need === 'required') return show(t.preRequired, input);
+          continue;
+        }
+        if (k === 'email' && !EMAIL_RE.test(v)) return show(t.emailInvalid, input);
+        if (k === 'phone' && !PHONE_RE.test(v)) return show(t.phoneInvalid, input);
+        out[k] = v;
+      }
+      btn.disabled = true;
+      try {
+        if (Object.keys(out).length) {
+          const contact = await client.updateContact(out);
+          if (info) info = { ...info, contact };
+        }
+        if (info) kv.setItem(preDoneKey(info.contact.id), '1');
+        render();
+        textarea.focus();
+      } catch (e2) {
+        show(e2 instanceof LamunError && e2.status === 400 ? t.preRequired : t.error);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
   function renderThread() {
-    if (body.firstChild !== log) body.replaceChildren(...thread);
+    const gate = prechatNeeded();
+    const want = gate ? [log, pre] : [log, ask, composer];
+    if (body.childNodes.length !== want.length || want.some((el, i) => body.childNodes[i] !== el)) body.replaceChildren(...want);
+    if (gate) renderPre();
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const items: [string, () => HTMLElement, (el: HTMLElement) => void][] = [];
     const name = team();
@@ -366,7 +460,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     const s = settings();
     const c = info && info.contact;
     const wrote = pend.length > 0 || ((cur && msgs.get(cur)) || []).some((m) => m.author_type === 'contact');
-    const need = !!(s.ask_email && c && !c.email && !c.verified && !askDismissed && wrote);
+    const preEmail = prechatFields(s).some(([k]) => k === 'email');
+    const need = !!(s.ask_email && !preEmail && c && !c.email && !c.verified && !askDismissed && wrote);
     ask.hidden = !need && !emailNote;
     if (emailNote) {
       ask.replaceChildren(h('p', { role: 'status' }, emailNote));
@@ -385,7 +480,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       e.preventDefault();
       const v = input.value.trim();
       const bad = () => ((err.hidden = false), (err.textContent = t.emailInvalid), input.setAttribute('aria-invalid', 'true'), input.focus());
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return bad();
+      if (!EMAIL_RE.test(v)) return bad();
       try {
         const contact = await client.updateContact({ email: v });
         if (info) info = { ...info, contact };
@@ -528,7 +623,10 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       void loadNew(id);
       markRead(id);
     }
-    if (!quiet) textarea.focus();
+    if (!quiet) {
+      const first = body.contains(pre) ? pre.querySelector('input') : null;
+      (first || textarea).focus();
+    }
   }
 
   function open() {
@@ -618,6 +716,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       askDismissed = false;
       emailNote = '';
       ask.replaceChildren();
+      preSig = '';
+      pre.replaceChildren();
       void refreshList().then(() => {
         if (opened) {
           if (convs.length) showList();
@@ -636,6 +736,12 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     toggle,
     isOpen: () => opened,
     identify: (u) => client.identify(u),
+    async setContact(fields) {
+      const contact = await client.updateContact(fields);
+      if (info && info.contact.id === contact.id) info = { ...info, contact };
+      if (!dead) render();
+      return contact;
+    },
     track: (n, p) => client.track(n, p),
     unreadCount: unread,
     shutdown(o = {}) {

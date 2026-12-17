@@ -59,6 +59,7 @@ Method `window.LamunCRM`:
 |---|---|
 | `boot({ appKey, locale?, baseUrl? })` | Memasang widget jika tag script tidak punya `data-app-key` |
 | `identify({ id, userHash, name?, email?, phone?, attributes? })` | Mengaitkan pengunjung dengan user Anda (lihat di bawah). Mengembalikan Promise |
+| `setContact({ name?, email?, phone? })` | Mengisi nama/email/HP pengunjung **anonim** dari data Anda sendiri (mis. form di web Anda); form awal chat tidak muncul lagi untuk kolom yang sudah terisi. Ditolak (`409 verified_contact`) untuk user yang sudah `identify`. Mengembalikan Promise |
 | `track(nama, properti?)` | Mencatat event untuk pengunjung saat ini |
 | `open()` / `close()` / `toggle()` | Membuka/menutup panel |
 | `unreadCount()` | Jumlah pesan belum dibaca |
@@ -276,6 +277,7 @@ Semua diatur di pengaturan app di Lamun CRM (`settings`); yang kosong memakai ba
 | `offline_text` | "Sedang offline" | Baris status (titik abu-abu) saat offline |
 | `away_message` | "Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya." | Gelembung sistem di akhir percakapan selama offline |
 | `position`, `input_placeholder`, `ask_email` | `right`, "Tulis pesan…", `false` | |
+| `prechat` | tidak ada | Form awal chat untuk pengunjung anonim: `{ "name": "required", "email": "optional", "phone": "required" }` (tiap kolom `optional`/`required`, kolom yang tidak ditulis tidak ditanyakan). Muncul sebelum pesan pertama; kolom wajib harus diisi sebelum bisa chat. User yang sudah `identify` tidak ditanya. Jika `email` ada di form, `ask_email` tidak dipakai |
 
 Warna teks (putih atau gelap) di header, peluncur, dan gelembung dipilih otomatis dari kontras
 warnanya. Logo app (`logo_url`, hanya URL `https`) tampil di header dan menggantikan ikon chat di

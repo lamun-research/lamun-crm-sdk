@@ -8,6 +8,7 @@ export interface LamunCRMGlobal {
   (method: string, ...args: unknown[]): unknown;
   boot(opts: WidgetOptions): void;
   identify: WidgetHandle['identify'];
+  setContact: WidgetHandle['setContact'];
   track: WidgetHandle['track'];
   open(): void;
   close(): void;
@@ -71,6 +72,7 @@ export function install(win: any = window, extra: Partial<ClientOptions> = {}): 
       pre.push(u);
       return later(() => widget && widget.client.session());
     },
+    setContact: (f: { name?: string; email?: string; phone?: string }) => withWidget((w) => w.setContact(f)),
     track: (n: string, p?: Record<string, unknown>) => withWidget((w) => w.track(n, p)),
     open: () => void withWidget((w) => w.open()),
     close: () => void withWidget((w) => w.close()),

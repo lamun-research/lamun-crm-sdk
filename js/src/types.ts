@@ -66,6 +66,8 @@ export interface AppSettings {
   office_hours?: { timezone: string; days: Record<string, [string, string][]> };
   input_placeholder?: string;
   ask_email?: boolean;
+  /** Pre-chat form for anonymous visitors: which details to ask before the first message. */
+  prechat?: { name?: PrechatField; email?: PrechatField; phone?: PrechatField };
   [key: string]: unknown;
 }
 
@@ -80,11 +82,16 @@ export interface PublicApp {
   logo_url?: string | null;
 }
 
-/** Widget-visible contact (`{id, name, email, verified}`). */
+/** `optional` or `required`; a missing field is not asked. */
+export type PrechatField = 'optional' | 'required';
+
+/** Widget-visible contact (`{id, name, email, phone, verified}`). */
 export interface WidgetContact {
   id: string;
   name: string;
   email: string;
+  /** Sent by servers since 2026-12-17. */
+  phone?: string;
   verified: boolean;
 }
 

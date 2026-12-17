@@ -68,6 +68,15 @@ animation:in .18s ease-out}
 .ask input{flex:1;min-width:0;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;background:#fff}
 .ask button[type=submit]{border:0;border-radius:8px;padding:8px 12px;background:var(--c);color:var(--fg)}
 .err{color:#b91c1c;font-size:12px;margin:6px 0 0}
+.pre{margin:0 12px 12px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.pre p{margin:0 0 4px}
+.pre label{display:block;margin:10px 0 4px;font-size:12px;font-weight:600;color:#374151}
+.pre label span{font-weight:400;color:#6b7280}
+.pre input{display:block;width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;background:#fff;outline:0}
+.pre input:focus{border-color:var(--c)}
+.pre input[aria-invalid=true]{border-color:#b91c1c}
+.pre button[type=submit]{display:block;width:100%;margin-top:12px;border:0;border-radius:8px;padding:10px 12px;background:var(--c);color:var(--fg);font-weight:600}
+.pre button[disabled]{opacity:.6;cursor:default}
 .composer{display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e5e7eb;background:#fff}
 .composer textarea{flex:1;resize:none;max-height:120px;min-height:40px;padding:9px 12px;border:1px solid #d1d5db;border-radius:12px;background:#fff;outline:0}
 .composer textarea:focus{border-color:var(--c)}

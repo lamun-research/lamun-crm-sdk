@@ -36,7 +36,7 @@ function fakeBackend(opts: { settings?: any; app?: any; contact?: any; convs?: a
     if (mm && r.method === 'GET') return json(200, { messages: (opts.messages || {})[mm[1]] || [] });
     if (mm && r.method === 'POST') return json(201, { message: { id: 'm_' + r.body.client_id, seq: 99, author_type: 'contact', author_name: '', body: r.body.body, client_id: r.body.client_id, created_at: new Date().toISOString() } });
     if (r.path.endsWith('/read')) return json(204);
-    if (r.path === '/v1/widget/contact') return json(200, { contact: { id: 'ct_1', name: '', email: r.body.email, verified: false } });
+    if (r.path === '/v1/widget/contact') return json(200, { contact: { id: 'ct_1', name: r.body.name || '', email: r.body.email || '', phone: r.body.phone || '', verified: false } });
     if (r.path === '/v1/widget/events') return json(202);
     return json(404, { error: 'not_found', message: '' });
   });
@@ -192,6 +192,68 @@ describe('mountWidget', () => {
     await until(() => b.calls.some((r) => r.method === 'PATCH'));
     expect(b.calls.find((r) => r.method === 'PATCH')!.body).toEqual({ email: 'sari@contoh.id' });
     await until(() => ($('.ask').textContent || '').includes('sari@contoh.id'));
+  });
+
+  it('shows the pre-chat form before the first message and saves the details', async () => {
+    const b = fakeBackend({ settings: { ask_email: true, prechat: { name: 'required', email: 'optional', phone: 'required' } } });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.composer')).toBeNull();
+    expect($$('.pre input').map((i) => i.getAttribute('name'))).toEqual(['name', 'email', 'phone']);
+    expect($('.pre label[for=lc-pre-email]').textContent).toContain('opsional');
+    const [name, , phone] = $$('.pre input') as HTMLInputElement[];
+    name.value = 'Sari';
+    $('.pre').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !$('.pre .err').hidden);
+    expect($('.pre .err').textContent).toBe('Lengkapi kolom yang wajib diisi.');
+    expect(phone.getAttribute('aria-invalid')).toBe('true');
+    phone.value = 'abc';
+    $('.pre').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => $('.pre .err').textContent === 'Nomor HP tidak valid.');
+    phone.value = '+62 812-3456-7890';
+    $('.pre').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !!$('.composer'));
+    expect(b.calls.find((r) => r.method === 'PATCH')!.body).toEqual({ name: 'Sari', phone: '+62 812-3456-7890' });
+    expect($('.pre')).toBeNull();
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Halo';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations'));
+    expect($('.ask').hidden).toBe(true);
+  });
+
+  it('optional-only pre-chat form can be submitted empty once', async () => {
+    const storage = memoryStorage();
+    const b = fakeBackend({ settings: { prechat: { email: 'optional' } } });
+    const { $, host, w } = mount(b, { storage });
+    await until(() => !host.hidden);
+    w.open();
+    $('.pre').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !!$('.composer'));
+    expect(b.calls.some((r) => r.method === 'PATCH')).toBe(false);
+    expect(storage.getItem('lamun_crm_prechat:ct_1')).toBe('1');
+  });
+
+  it('skips the pre-chat form for verified users', async () => {
+    const b = fakeBackend({ settings: { prechat: { name: 'required' } }, contact: { id: 'ct_1', name: 'Budi', email: '', verified: true } });
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.pre')).toBeNull();
+    expect($('.composer')).not.toBeNull();
+  });
+
+  it('setContact() fills the details and lifts the pre-chat form', async () => {
+    const b = fakeBackend({ settings: { prechat: { name: 'required' } } });
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.pre')).not.toBeNull();
+    await w.setContact({ name: 'Sari' });
+    expect(b.calls.find((r) => r.method === 'PATCH')!.body).toEqual({ name: 'Sari' });
+    expect($('.pre')).toBeNull();
+    expect($('.composer')).not.toBeNull();
   });
 
   it('supports English copy', async () => {
