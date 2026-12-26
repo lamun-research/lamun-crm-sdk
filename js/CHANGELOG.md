@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0]
+
+- Auto-respond bot: bot messages carry `options` (quick replies, `{ value, label }`) and
+  `bot_node`. The widget shows the options of the newest bot menu as buttons; tapping one sends
+  its `value` (the same number is in the message text, so older widgets still work).
+- Messages are sent with `X-Lamun-Locale` (new client option `locale`, default the page's
+  `<html lang>`, else `navigator.language`) so the bot answers in the visitor's language.
+- Webhook docs: `X-Lamun-*` headers, event envelope and the new events.
+
 ## [0.2.1]
 
 - Works with servers that create a visitor's contact only when the visitor engages (Lamun CRM since

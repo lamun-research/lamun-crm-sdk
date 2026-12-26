@@ -502,3 +502,47 @@ describe('host visibility', () => {
     expect(css).toContain(':host([hidden]){display:none!important}');
   });
 });
+
+describe('auto-respond bot quick replies', () => {
+  const menu = {
+    ...msg('m2', 2, 'bot', 'Hi! Choose:\n\n1. Help A\n2. Help B', 'Support Bot'),
+    options: [{ value: '1', label: 'Help A' }, { value: '2', label: 'Help B' }],
+  };
+
+  it('shows buttons under the latest bot menu and sends the number when tapped', async () => {
+    document.documentElement.lang = 'pt-BR';
+    const b = fakeBackend({
+      convs: [{ id: 'cv_1', status: 'open', preview: 'a', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
+      messages: { cv_1: [msg('m1', 1, 'contact', 'oi', ''), menu] },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    $('.list button').click();
+    await until(() => $$('.qr button').length === 2);
+    const btn = $$('.qr button')[1];
+    expect(btn.textContent).toBe('2.Help B');
+    expect(btn.getAttribute('aria-label')).toBe('2. Help B');
+    btn.click();
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations/cv_1/messages'));
+    const sent = b.calls.find((r) => r.method === 'POST' && r.path === '/v1/widget/conversations/cv_1/messages')!;
+    expect(sent.body.body).toBe('2');
+    expect(sent.headers['x-lamun-locale']).toBe('pt-BR');
+    // the visitor's own message is now the latest: buttons are gone
+    await until(() => $$('.qr button').length === 0);
+    document.documentElement.lang = '';
+  });
+
+  it('shows no buttons when the latest message is not a bot menu', async () => {
+    const b = fakeBackend({
+      convs: [{ id: 'cv_1', status: 'open', preview: 'a', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
+      messages: { cv_1: [menu, msg('m3', 3, 'agent', 'Hello, Budi here')] },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    $('.list button').click();
+    await until(() => $$('.msg').length === 3);
+    expect($$('.qr').length).toBe(0);
+  });
+});

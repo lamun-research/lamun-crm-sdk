@@ -62,6 +62,10 @@ animation:in .18s ease-out}
 .bubble a{color:inherit;text-decoration:underline}
 .msg .meta{margin:2px 4px 0}
 .link{border:0;background:none;padding:0;color:var(--c);text-decoration:underline;font-size:12px}
+.qr{display:flex;flex-wrap:wrap;gap:6px;max-width:92%}
+.qr button{border:1px solid var(--c);background:#fff;color:var(--c);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;line-height:1.3;text-align:left;cursor:pointer}
+.qr button:hover,.qr button:focus-visible{background:var(--c);color:var(--fg)}
+.qr b{font-weight:600;margin-right:4px}
 .ask{margin:0 12px 8px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .ask p{margin:0 0 8px}
 .ask .row{display:flex;gap:6px}

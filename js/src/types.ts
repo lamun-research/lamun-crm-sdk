@@ -41,6 +41,15 @@ export interface Message {
   body: string;
   client_id?: string | null;
   created_at: string;
+  /** Quick replies of an auto-respond bot message; each sends `value` (the same choices are numbered in `body`). */
+  options?: QuickReply[];
+  /** Bot step this message belongs to. */
+  bot_node?: string;
+}
+
+export interface QuickReply {
+  value: string;
+  label: string;
 }
 
 /** App `settings` (all optional) as configured in the CRM app. */

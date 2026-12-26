@@ -5,6 +5,8 @@ import type { Conversation, Message, SessionInfo, StreamEvent, WidgetContact } f
 
 export const DEFAULT_BASE_URL = 'https://crm.lamun.id';
 
+const LOCALE_RE = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/;
+
 /**
  * Native / desktop app identity, sent as `X-Lamun-*` headers on every `/v1/widget/*` request.
  * Only for apps whose CRM integration is `mobile` or `desktop`; never set it on a website.
@@ -34,6 +36,12 @@ export interface ClientOptions {
   token?: string;
   /** Called when a seeded `token` is rejected. Provide a fresh one with `client.setToken()`. */
   onSessionExpired?: () => void;
+  /**
+   * Visitor language for the CRM's auto-respond bot, sent as `X-Lamun-Locale` with messages
+   * (BCP 47, e.g. `pt-BR`). A function is read at send time. Default: the page's `<html lang>`,
+   * else `navigator.language`.
+   */
+  locale?: string | (() => string | undefined);
 }
 
 export interface IdentifyInput {
@@ -263,16 +271,16 @@ export function createClient(o: ClientOptions): LamunClient {
     }
   };
 
-  const req = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
+  const req = async <T>(method: string, path: string, body?: unknown, retried = false, extra?: Record<string, string>): Promise<T> => {
     const t = await ensureSession();
-    const headers: Record<string, string> = { ...ph, Authorization: 'Bearer ' + t };
+    const headers: Record<string, string> = { ...ph, ...extra, Authorization: 'Bearer ' + t };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await call(baseUrl + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!res.ok) {
       const err = await errorFromResponse(res);
       if (res.status === 401 && !retried && SESSION_CODES.indexOf(err.code) >= 0) {
         dropToken(t);
-        if (!external) return req<T>(method, path, body, true);
+        if (!external) return req<T>(method, path, body, true, extra);
       }
       throw err;
     }
@@ -292,6 +300,19 @@ export function createClient(o: ClientOptions): LamunClient {
   };
 
   const conv = (id: string) => '/v1/widget/conversations/' + encodeURIComponent(id);
+
+  /** X-Lamun-Locale for message requests (the bot answers in this language when it has it). */
+  const localeHeader = (): Record<string, string> | undefined => {
+    let v: string | undefined;
+    try {
+      v = typeof o.locale === 'function' ? o.locale() : o.locale;
+      if (!v && typeof document !== 'undefined' && document.documentElement) v = document.documentElement.lang;
+      if (!v && typeof navigator !== 'undefined') v = navigator.language;
+    } catch {
+      v = undefined;
+    }
+    return v && LOCALE_RE.test(v) ? { 'X-Lamun-Locale': v } : undefined;
+  };
 
   const session = async (opts: { refresh?: boolean } = {}): Promise<SessionInfo> => {
     await ensureSession();
@@ -459,7 +480,7 @@ export function createClient(o: ClientOptions): LamunClient {
 
     async startConversation(body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      const r = await retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }), opts.retries);
+      const r = await retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }, false, localeHeader()), opts.retries);
       // Anonymous visitors get their contact with the first message.
       if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
       return r;
@@ -473,7 +494,7 @@ export function createClient(o: ClientOptions): LamunClient {
 
     async send(conversationId, body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      return (await retrying(() => req<{ message: Message }>('POST', conv(conversationId) + '/messages', { body, client_id }), opts.retries)).message;
+      return (await retrying(() => req<{ message: Message }>('POST', conv(conversationId) + '/messages', { body, client_id }, false, localeHeader()), opts.retries)).message;
     },
 
     markRead(conversationId) {

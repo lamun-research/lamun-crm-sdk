@@ -436,6 +436,29 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         },
       ]);
     }
+    // Quick replies under the newest message when it is a bot menu and nothing is being sent.
+    const list = (cur && msgs.get(cur)) || [];
+    const last = list[list.length - 1];
+    if (last && last.author_type === 'bot' && last.options && last.options.length && !pend.some((p) => p.conv === cur)) {
+      const opts = last.options.slice(0, 12);
+      items.push([
+        'qr:' + last.id,
+        () =>
+          h(
+            'div',
+            { class: 'qr', role: 'group', 'aria-label': t.choices },
+            ...opts.map((o) =>
+              h(
+                'button',
+                { type: 'button', 'aria-label': o.value + '. ' + o.label, onclick: () => choose(o.value) },
+                /^\d+$/.test(o.value) ? h('b', null, o.value + '.') : null,
+                o.label,
+              ),
+            ),
+          ),
+        () => {},
+      ]);
+    }
     if (!online()) {
       const a = away();
       items.push(['away', () => h('div', { class: 'msg sys' }, h('div', { class: 'bubble' }, a)), (el) => ((el.firstChild as HTMLElement).textContent = a)]);
@@ -574,6 +597,14 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     const p: Pending = { k: client.newClientId(), body: text, conv: cur };
     pend.push(p);
     queueSend(p);
+  }
+
+  /** A quick reply sends its value like a typed message. */
+  function choose(value: string) {
+    const p: Pending = { k: client.newClientId(), body: value, conv: cur };
+    pend.push(p);
+    queueSend(p);
+    if (!quiet) textarea.focus();
   }
 
   function queueSend(p: Pending) {
