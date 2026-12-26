@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.1]
+
+- One open conversation per visitor: opening the widget goes straight to the visitor's open
+  conversation, and on the list the main button reads "Continue the conversation" while one is
+  open. A new conversation starts only after the team resolved the previous ones. Servers since
+  2026-12-27 apply the same rule to `startConversation` (it returns `continued: true` and the
+  existing conversation); the widget then loads that conversation's whole history.
+
 ## [0.4.0]
 
 - Contact card: with the app setting `ask_email`, anonymous visitors get an inline card after their

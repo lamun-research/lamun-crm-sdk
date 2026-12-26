@@ -83,7 +83,12 @@ export interface LamunClient {
   logout(): void;
   session(opts?: { refresh?: boolean }): Promise<SessionInfo>;
   conversations(): Promise<Conversation[]>;
-  startConversation(body: string, opts?: SendOptions): Promise<{ conversation: Conversation; message: Message }>;
+  /**
+   * Sends a visitor message without a conversation ID. While the visitor still has an
+   * open conversation the server adds it there (`continued: true`); otherwise a new
+   * conversation starts (servers since 2026-12-27; older ones always start one).
+   */
+  startConversation(body: string, opts?: SendOptions): Promise<{ conversation: Conversation; message: Message; continued?: boolean }>;
   messages(conversationId: string, query?: MessagesQuery): Promise<Message[]>;
   send(conversationId: string, body: string, opts?: SendOptions): Promise<Message>;
   markRead(conversationId: string): Promise<void>;
@@ -484,7 +489,7 @@ export function createClient(o: ClientOptions): LamunClient {
 
     async startConversation(body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      const r = await retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }, false, localeHeader()), opts.retries);
+      const r = await retrying(() => req<{ conversation: Conversation; message: Message; continued?: boolean }>('POST', '/v1/widget/conversations', { body, client_id }, false, localeHeader()), opts.retries);
       // Anonymous visitors get their contact with the first message.
       if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
       return r;

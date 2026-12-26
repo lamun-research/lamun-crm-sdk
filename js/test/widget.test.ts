@@ -348,10 +348,9 @@ describe('mountWidget', () => {
         return new Response(new ReadableStream({ start: (c) => { c.enqueue(enc.encode('event: ready\ndata: {}\n\n')); push = (s) => c.enqueue(enc.encode(s)); } }), { status: 200 });
       },
     });
-    const { $, $$, host, w } = mount(b);
+    const { $$, host, w } = mount(b);
     await until(() => !host.hidden && !!push);
-    w.open();
-    $('.list button').click();
+    w.open(); // the open conversation opens directly
     await until(() => $$('.msg').length === 2);
     b.calls.length = 0;
     push!('event: message.created\ndata: {"type":"message.created","conversation_id":"cv_1","message_id":"m2"}\n\n');
@@ -470,7 +469,8 @@ describe('appearance and availability', () => {
     await until(() => !host.hidden);
     expect($('.sdot').className).toBe('sdot');
     expect($('.status').textContent).toBe('Sedang offline');
-    w.open();
+    w.open(); // straight into the open conversation; the list shows the away note too
+    ($('button[aria-label="Kembali ke daftar percakapan"]') as HTMLButtonElement).click();
     expect($('.note.away').textContent).toBe('Kami sedang offline. Tinggalkan pesan, kami akan membalas secepatnya.');
     $('.list button').click();
     await until(() => $$('.msg').length === 4);
@@ -585,10 +585,9 @@ describe('auto-respond bot quick replies', () => {
       convs: [{ id: 'cv_1', status: 'open', preview: 'a', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
       messages: { cv_1: [msg('m1', 1, 'contact', 'oi', ''), menu] },
     });
-    const { $, $$, host, w } = mount(b);
+    const { $$, host, w } = mount(b);
     await until(() => !host.hidden);
     w.open();
-    $('.list button').click();
     await until(() => $$('.qr button').length === 2);
     const btn = $$('.qr button')[1];
     expect(btn.textContent).toBe('2.Help B');
@@ -608,11 +607,83 @@ describe('auto-respond bot quick replies', () => {
       convs: [{ id: 'cv_1', status: 'open', preview: 'a', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
       messages: { cv_1: [menu, msg('m3', 3, 'agent', 'Hello, Budi here')] },
     });
+    const { $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    await until(() => $$('.msg').length === 3);
+    expect($$('.qr').length).toBe(0);
+  });
+});
+
+describe('one open conversation per visitor', () => {
+  it('opens the open conversation directly and the list offers to continue it', async () => {
+    const b = fakeBackend({
+      convs: [
+        { id: 'cv_1', status: 'open', preview: 'Masih ada?', last_message_at: '2026-12-05T11:00:00Z', contact_unread: 0 },
+        { id: 'cv_0', status: 'closed', preview: 'Lama', last_message_at: '2026-12-01T10:00:00Z', contact_unread: 0 },
+      ],
+      messages: { cv_1: [msg('m1', 1, 'contact', 'Halo', ''), msg('m2', 2, 'agent', 'Ya?')] },
+    });
     const { $, $$, host, w } = mount(b);
     await until(() => !host.hidden);
     w.open();
-    $('.list button').click();
+    await until(() => $$('.msg').length === 3); // greeting + 2
+    expect(b.calls.some((r) => r.path.startsWith('/v1/widget/conversations/cv_1/messages'))).toBe(true);
+    // Back on the list the main button continues the open conversation instead of starting another.
+    ($('button[aria-label="Kembali ke daftar percakapan"]') as HTMLButtonElement).click();
+    const primary = $('button.primary');
+    expect(primary.textContent).toBe('Lanjutkan percakapan');
+    primary.click();
     await until(() => $$('.msg').length === 3);
-    expect($$('.qr').length).toBe(0);
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Halo lagi';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations/cv_1/messages'));
+    expect(b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations')).toBe(false);
+  });
+
+  it('after everything is resolved the list starts a new conversation', async () => {
+    const b = fakeBackend({
+      convs: [{ id: 'cv_0', status: 'closed', preview: 'Lama', last_message_at: '2026-12-01T10:00:00Z', contact_unread: 0 }],
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($$('.list button').length).toBe(1); // the list, not a thread
+    const primary = $('button.primary');
+    expect(primary.textContent).toBe('Kirim pesan baru');
+    primary.click();
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Pertanyaan baru';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations'));
+  });
+
+  it('a message the server adds to an open conversation shows that conversation whole', async () => {
+    // This tab did not know the conversation (opened in another tab): the server joins it.
+    const history = [msg('m1', 1, 'contact', 'Halo', ''), msg('m2', 2, 'agent', 'Ya, ada yang bisa dibantu?')];
+    let sentKey = '';
+    const b = fakeBackend({
+      messages: { cv_1: history },
+      fail: (r) => {
+        if (r.path !== '/v1/widget/conversations' || r.method !== 'POST') return undefined;
+        sentKey = r.body.client_id;
+        const added = { ...msg('m3', 3, 'contact', r.body.body, ''), client_id: sentKey };
+        history.push(added);
+        return new Response(JSON.stringify({ continued: true, message: added,
+          conversation: { id: 'cv_1', contact_id: 'ct_1', status: 'open', preview: r.body.body, last_message_at: '2026-12-05T11:00:00Z', contact_unread: 0 } }),
+          { status: 201, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Saya lagi';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => $$('.msg').some((m) => m.textContent!.includes('Ya, ada yang bisa dibantu?')));
+    const texts = $$('.msg').map((m) => m.textContent);
+    expect(texts.filter((x) => x!.includes('Saya lagi'))).toHaveLength(1); // no pending copy left behind
+    expect(b.calls.some((r) => r.path === '/v1/widget/conversations/cv_1/messages')).toBe(true); // full load, no after=
   });
 });

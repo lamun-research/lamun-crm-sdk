@@ -50,7 +50,9 @@ describe('hosted chat page', () => {
 
     const host = document.querySelector('[data-lamun-crm]') as HTMLElement;
     expect(host.getAttribute('data-mode')).toBe('page');
-    expect((window as any).LamunCRM.unreadCount()).toBe(2);
+    // the page shows the open conversation at once, so its replies count as read
+    await until(() => (window as any).LamunCRM.unreadCount() === 0);
+    expect(b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations/cv_1/read')).toBe(true);
   });
 
   it('reports session_expired instead of creating a session, then resumes with setToken', async () => {

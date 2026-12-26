@@ -280,6 +280,9 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     return added;
   }
 
+  /** The visitor's open conversation (newest): new messages join it until the team resolves it. */
+  const openConv = () => convs.filter((c) => c.status !== 'closed').sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1))[0];
+
   // ---- rendering
   function render() {
     if (dead) return;
@@ -312,7 +315,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     }
     body.replaceChildren();
     append(body, [
-      h('button', { class: 'primary', type: 'button', onclick: () => showThread(null) }, t.start),
+      h('button', { class: 'primary', type: 'button', onclick: () => showThread(openConv()?.id ?? null) }, openConv() ? t.resume : t.start),
       !online() && h('p', { class: 'note away' }, away()),
       convs.length ? ul : h('p', { class: 'note' }, t.empty),
     ]);
@@ -681,7 +684,9 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         for (const q of pend) if (q.conv === null && q !== p) q.conv = id;
         if (cur === null && view === 'thread') cur = id;
         p.conv = id;
-        mergeMessages(id, [r.message]);
+        // Joined an open conversation this tab had not loaded: fetch it whole, so the
+        // history above the new message is not skipped by the after-seq cursor.
+        if (msgs.has(id) || !r.continued) mergeMessages(id, [r.message]);
         // A reply can arrive before the first send returns the conversation ID.
         void loadNew(id);
       } else {
@@ -729,7 +734,10 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     if (booted && Date.now() - appAt > 10000) void refreshApp();
     clearInterval(appTimer);
     appTimer = setInterval(refreshApp, 300000);
-    if (view === 'thread' || convs.length === 0) showThread(view === 'thread' ? cur : null);
+    const openNow = openConv();
+    if (view === 'thread') showThread(cur);
+    else if (openNow) showThread(openNow.id);
+    else if (convs.length === 0) showThread(null);
     else showList();
   }
 
@@ -810,7 +818,9 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       pre.replaceChildren();
       void refreshList().then(() => {
         if (opened) {
-          if (convs.length) showList();
+          const openNow = openConv();
+          if (openNow) showThread(openNow.id);
+          else if (convs.length) showList();
           else showThread(null);
         }
       });
