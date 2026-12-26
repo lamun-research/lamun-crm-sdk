@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0]
+
+- Contact card: with the app setting `ask_email`, anonymous visitors get an inline card after their
+  first message (below the bot reply and its quick replies) asking for name and email, both
+  optional, plus "Send me a copy of this conversation by email" when the app has
+  `transcript_email` on (ticked by default). "Send" / "Skip" (one tap); the answer is stored on the
+  server (`contact.details_prompt`) so the card is shown once per visitor. Copy in English,
+  Indonesian or Portuguese from the page language, else the widget language. Replaces the
+  email-only bar of earlier versions.
+- `client.answerContactCard({ action, name?, email?, transcript? })` and `client.visitorLocale()`.
+- `WidgetContact.details_prompt` / `transcript_opt_in`, `AppSettings.transcript_email`.
+- README: webhook section restored (the 0.3.0 file was damaged by a bad edit).
+
 ## [0.3.0]
 
 - Auto-respond bot: bot messages carry `options` (quick replies, `{ value, label }`) and

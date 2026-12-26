@@ -19,11 +19,6 @@ const id = {
   closed: 'Selesai',
   unread: 'pesan belum dibaca',
   newFrom: 'Pesan baru dari',
-  emailAsk: 'Tinggalkan email supaya kami bisa membalas saat kamu sedang tidak online.',
-  email: 'Email',
-  save: 'Simpan',
-  later: 'Nanti saja',
-  emailSaved: 'Terima kasih! Kami akan membalas ke',
   emailInvalid: 'Alamat email tidak valid.',
   error: 'Tidak dapat terhubung. Coba lagi sebentar lagi.',
   loading: 'Memuat…',
@@ -62,11 +57,6 @@ const en: Strings = {
   closed: 'Resolved',
   unread: 'unread messages',
   newFrom: 'New message from',
-  emailAsk: 'Leave your email so we can reply when you are offline.',
-  email: 'Email',
-  save: 'Save',
-  later: 'Not now',
-  emailSaved: 'Thanks! We will reply to',
   emailInvalid: 'That email address is not valid.',
   error: 'Cannot connect. Please try again shortly.',
   loading: 'Loading…',
@@ -85,3 +75,68 @@ const en: Strings = {
 };
 
 export const strings = (l?: Locale): Strings => (l === 'en' ? en : id);
+
+/** Contact card copy, in the visitor's page language (en / id / pt), else the widget language. */
+export interface CardStrings {
+  intro: string;
+  name: string;
+  email: string;
+  copy: string;
+  send: string;
+  skip: string;
+  invalid: string;
+  needEmail: string;
+  thanks: string;
+  /** `{email}` is replaced by the address. */
+  thanksCopy: string;
+  error: string;
+}
+
+const cards: Record<'en' | 'id' | 'pt', CardStrings> = {
+  en: {
+    intro: 'Leave your name and email so we can follow up. Both are optional.',
+    name: 'Name',
+    email: 'Email',
+    copy: 'Send me a copy of this conversation by email',
+    send: 'Send',
+    skip: 'Skip',
+    invalid: 'That email address is not valid.',
+    needEmail: 'Add your email to get a copy, or untick the box.',
+    thanks: 'Thanks, got it.',
+    thanksCopy: 'Thanks! We will email a copy to {email} when this conversation is resolved.',
+    error: 'Cannot connect. Please try again shortly.',
+  },
+  id: {
+    intro: 'Tinggalkan nama dan email supaya kami bisa menghubungimu. Keduanya opsional.',
+    name: 'Nama',
+    email: 'Email',
+    copy: 'Kirim salinan percakapan ini ke email saya',
+    send: 'Kirim',
+    skip: 'Lewati',
+    invalid: 'Alamat email tidak valid.',
+    needEmail: 'Isi email untuk menerima salinan, atau hapus centangnya.',
+    thanks: 'Terima kasih, sudah kami simpan.',
+    thanksCopy: 'Terima kasih! Salinan percakapan akan kami kirim ke {email} saat percakapan selesai.',
+    error: 'Tidak dapat terhubung. Coba lagi sebentar lagi.',
+  },
+  pt: {
+    intro: 'Deixe seu nome e e-mail para podermos dar retorno. Ambos são opcionais.',
+    name: 'Nome',
+    email: 'E-mail',
+    copy: 'Enviar uma cópia desta conversa para o meu e-mail',
+    send: 'Enviar',
+    skip: 'Pular',
+    invalid: 'Este endereço de e-mail não é válido.',
+    needEmail: 'Informe seu e-mail para receber a cópia, ou desmarque a opção.',
+    thanks: 'Obrigado, recebemos seus dados.',
+    thanksCopy: 'Obrigado! Enviaremos uma cópia para {email} quando esta conversa for resolvida.',
+    error: 'Não foi possível conectar. Tente novamente em instantes.',
+  },
+};
+
+/** Card copy for a BCP 47 tag (`pt-BR` → pt); other languages use the widget locale. */
+export function cardStrings(tag: string | undefined, fallback?: Locale): CardStrings {
+  const lang = String(tag || '').toLowerCase().split(/[-_]/)[0];
+  if (lang === 'en' || lang === 'id' || lang === 'pt') return cards[lang];
+  return fallback === 'en' ? cards.en : cards.id;
+}

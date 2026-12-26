@@ -74,7 +74,13 @@ export interface AppSettings {
   availability?: 'auto' | 'online' | 'offline';
   office_hours?: { timezone: string; days: Record<string, [string, string][]> };
   input_placeholder?: string;
+  /**
+   * Contact card: after an anonymous visitor's first message, ask for name and email (optional)
+   * with "send me a copy of this conversation" inside the conversation. Asked once per visitor.
+   */
   ask_email?: boolean;
+  /** Email the visitor a transcript when the conversation is resolved (pre-ticks the copy box). */
+  transcript_email?: boolean;
   /** Pre-chat form for anonymous visitors: which details to ask before the first message. */
   prechat?: { name?: PrechatField; email?: PrechatField; phone?: PrechatField };
   [key: string]: unknown;
@@ -106,6 +112,19 @@ export interface WidgetContact {
   /** Sent by servers since 2026-12-17. */
   phone?: string;
   verified: boolean;
+  /** Contact card answer (servers since 2026-12-27): `''` not answered yet, `skipped` or `submitted`. */
+  details_prompt?: '' | 'skipped' | 'submitted';
+  /** The visitor asked for transcripts at their current email (servers since 2026-12-27). */
+  transcript_opt_in?: boolean;
+}
+
+/** Answer to the contact card (`POST /v1/widget/contact/card`). */
+export interface ContactCardAnswer {
+  action: 'submit' | 'skip';
+  name?: string;
+  email?: string;
+  /** "Send me a copy of this conversation by email" was ticked. */
+  transcript?: boolean;
 }
 
 export interface SessionInfo {

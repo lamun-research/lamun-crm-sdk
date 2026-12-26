@@ -1,7 +1,7 @@
 import { LamunError, errorFromResponse } from './errors';
 import { createSSEParser, type SSEParser } from './sse';
 import { defaultStorage, memoryStorage, randomId, safe, type StorageLike } from './storage';
-import type { Conversation, Message, SessionInfo, StreamEvent, WidgetContact } from './types';
+import type { ContactCardAnswer, Conversation, Message, SessionInfo, StreamEvent, WidgetContact } from './types';
 
 export const DEFAULT_BASE_URL = 'https://crm.lamun.id';
 
@@ -88,6 +88,10 @@ export interface LamunClient {
   send(conversationId: string, body: string, opts?: SendOptions): Promise<Message>;
   markRead(conversationId: string): Promise<void>;
   updateContact(fields: { name?: string; email?: string; phone?: string }): Promise<WidgetContact>;
+  /** Answers the contact card (anonymous visitors only; `409` for verified users). Once per visitor. */
+  answerContactCard(answer: ContactCardAnswer): Promise<WidgetContact>;
+  /** The visitor language sent as `X-Lamun-Locale` (option `locale`, else `<html lang>`, else the browser's). */
+  visitorLocale(): string | undefined;
   track(name: string, properties?: Record<string, unknown>): Promise<void>;
   subscribe(handler: (ev: StreamEvent) => void, opts?: SubscribeOptions): () => void;
   /** Called whenever the session changes (new token, identify, logout). Returns an unsubscribe fn. */
@@ -505,6 +509,18 @@ export function createClient(o: ClientOptions): LamunClient {
       const { contact } = await req<{ contact: WidgetContact }>('PATCH', '/v1/widget/contact', clean({ name: fields.name, email: fields.email, phone: fields.phone }));
       if (info) info = { ...info, contact };
       return contact;
+    },
+
+    async answerContactCard(answer) {
+      const body = clean({ action: answer.action, name: answer.name, email: answer.email, transcript: answer.transcript });
+      const { contact } = await req<{ contact: WidgetContact }>('POST', '/v1/widget/contact/card', body, false, localeHeader());
+      if (info) info = { ...info, contact };
+      return contact;
+    },
+
+    visitorLocale() {
+      const h = localeHeader();
+      return h ? h['X-Lamun-Locale'] : undefined;
     },
 
     track(name, properties) {

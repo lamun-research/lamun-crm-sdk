@@ -37,6 +37,13 @@ function fakeBackend(opts: { settings?: any; app?: any; contact?: any; convs?: a
     if (mm && r.method === 'POST') return json(201, { message: { id: 'm_' + r.body.client_id, seq: 99, author_type: 'contact', author_name: '', body: r.body.body, client_id: r.body.client_id, created_at: new Date().toISOString() } });
     if (r.path.endsWith('/read')) return json(204);
     if (r.path === '/v1/widget/contact') return json(200, { contact: { id: (opts.contact && opts.contact.id) || 'ct_1', name: r.body.name || '', email: r.body.email || '', phone: r.body.phone || '', verified: false } });
+    if (r.path === '/v1/widget/contact/card') {
+      if (r.body.email === 'tolak@contoh.id') return json(400, { error: 'invalid_email', message: 'invalid email address' });
+      const base = opts.contact || { id: 'ct_1', name: '', email: '', verified: false };
+      const skip = r.body.action === 'skip';
+      const email = skip ? base.email : r.body.email || base.email;
+      return json(200, { contact: { ...base, name: skip ? base.name : r.body.name || base.name, email, details_prompt: skip ? 'skipped' : 'submitted', transcript_opt_in: !skip && !!r.body.transcript && !!email } });
+    }
     if (r.path === '/v1/widget/events') return json(202);
     return json(404, { error: 'not_found', message: '' });
   });
@@ -172,26 +179,88 @@ describe('mountWidget', () => {
     await until(() => $$('.msg.me').length === 2 && !$('.msg.me .meta')!.textContent!.includes('Mengirim'));
   });
 
-  it('asks for an email after the first message when ask_email is on', async () => {
-    const b = fakeBackend({ settings: { ask_email: true } });
-    const { $, host, w } = mount(b);
+  it('shows the contact card after the first message, below the bot menu, in the page language', async () => {
+    const bot = { ...msg('m_bot', 2, 'bot', '1. Lacak pesanan\n2. Bicara dengan tim', 'Bot'), conversation_id: 'cv_new', options: [{ value: '1', label: 'Lacak pesanan' }, { value: '2', label: 'Bicara dengan tim' }] };
+    const b = fakeBackend({ settings: { ask_email: true, transcript_email: true }, messages: { cv_new: [{ ...msg('m_new', 1, 'contact', 'Olá', ''), conversation_id: 'cv_new' }, bot] } });
+    const { $, $$, host, w } = mount(b, { clientOptions: { fetch: b.fetch, locale: 'pt-BR' } });
     await until(() => !host.hidden);
     w.open();
-    expect($('.ask').hidden).toBe(true);
+    expect($('.card')).toBeNull(); // nothing before the first message
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Olá';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => !!$('.card'));
+    // bot reply and its quick replies come first, the card after them
+    const log = Array.from($('.log').children) as HTMLElement[];
+    const qr = log.findIndex((el) => el.classList.contains('qr'));
+    expect(qr).toBeGreaterThan(-1);
+    expect(log.findIndex((el) => el.classList.contains('card'))).toBe(qr + 1);
+    expect($('.card p').textContent).toContain('Deixe seu nome e e-mail');
+    expect($$('.card label').map((l) => l.textContent)).toEqual(['Nome', 'E-mail', 'Enviar uma cópia desta conversa para o meu e-mail']);
+    const box = $('.card input[type=checkbox]') as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    // quick replies keep working while the card is there
+    ($$('.qr button')[0] as HTMLButtonElement).click();
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations/cv_new/messages' && r.body.body === '1'));
+    await until(() => !!$('.card'));
+    const [name, email] = $$('.card input') as HTMLInputElement[];
+    name.value = 'Ana';
+    email.value = 'nao-e-email';
+    $('.card').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !$('.card .err').hidden);
+    expect($('.card .err').textContent).toBe('Este endereço de e-mail não é válido.');
+    expect(b.calls.some((r) => r.path === '/v1/widget/contact/card')).toBe(false);
+    email.value = 'tolak@contoh.id'; // the server has the last word on the email format
+    $('.card').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => b.calls.some((r) => r.path === '/v1/widget/contact/card'));
+    await until(() => $('.card .err').textContent === 'Este endereço de e-mail não é válido.' && !($('.card button[type=submit]') as HTMLButtonElement).disabled);
+    email.value = 'ana@contoh.id';
+    $('.card').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !$('.card'));
+    const sent = b.calls.filter((r) => r.path === '/v1/widget/contact/card').pop()!;
+    expect(sent.body).toEqual({ action: 'submit', name: 'Ana', email: 'ana@contoh.id', transcript: true });
+    expect(sent.headers['x-lamun-locale']).toBe('pt-BR');
+    expect($('.log').textContent).toContain('Enviaremos uma cópia para ana@contoh.id');
+  });
+
+  it('skips the contact card with one tap and never shows it again', async () => {
+    const b = fakeBackend({ settings: { ask_email: true } });
+    document.documentElement.lang = 'id'; // the host page language picks the card language
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
     const ta = $('textarea') as HTMLTextAreaElement;
     ta.value = 'Halo';
     ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await until(() => !$('.ask').hidden);
-    const input = $('.ask input') as HTMLInputElement;
-    input.value = 'bukan-email';
-    $('.ask').dispatchEvent(new Event('submit', { cancelable: true }));
-    await until(() => !$('.ask .err').hidden);
-    expect($('.ask .err').textContent).toBe('Alamat email tidak valid.');
-    input.value = 'sari@contoh.id';
-    $('.ask').dispatchEvent(new Event('submit', { cancelable: true }));
-    await until(() => b.calls.some((r) => r.method === 'PATCH'));
-    expect(b.calls.find((r) => r.method === 'PATCH')!.body).toEqual({ email: 'sari@contoh.id' });
-    await until(() => ($('.ask').textContent || '').includes('sari@contoh.id'));
+    await until(() => !!$('.card'));
+    expect($('.card input[type=checkbox]')).toBeNull(); // the app does not email transcripts
+    expect($$('.card button').map((x) => x.textContent)).toEqual(['Kirim', 'Lewati']);
+    ($('.card .skip') as HTMLButtonElement).click();
+    expect($('.card')).toBeNull();
+    await until(() => b.calls.some((r) => r.path === '/v1/widget/contact/card'));
+    expect(b.calls.find((r) => r.path === '/v1/widget/contact/card')!.body).toEqual({ action: 'skip' });
+    ta.value = 'Lagi';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => b.calls.some((r) => r.path === '/v1/widget/conversations/cv_new/messages' && r.method === 'POST'));
+    await until(() => $$('.msg.me').length === 2);
+    expect($('.card')).toBeNull();
+    document.documentElement.lang = '';
+  });
+
+  it('never shows the contact card to verified users or after it was answered', async () => {
+    for (const contact of [{ id: 'ct_1', name: '', email: '', verified: true }, { id: 'ct_1', name: '', email: '', verified: false, details_prompt: 'skipped' }]) {
+      const b = fakeBackend({ settings: { ask_email: true, transcript_email: true }, contact });
+      const { $, host, w } = mount(b);
+      await until(() => !host.hidden);
+      w.open();
+      const ta = $('textarea') as HTMLTextAreaElement;
+      ta.value = 'Halo';
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations'));
+      await until(() => !$('.msg.me .meta')!.textContent!.includes('Mengirim'));
+      expect($('.card')).toBeNull();
+      handles.pop()!.shutdown();
+    }
   });
 
   it('shows the pre-chat form before the first message and saves the details', async () => {
@@ -220,7 +289,8 @@ describe('mountWidget', () => {
     ta.value = 'Halo';
     ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations'));
-    expect($('.ask').hidden).toBe(true);
+    await until(() => !$('.msg.me .meta')!.textContent!.includes('Mengirim'));
+    expect($('.card')).toBeNull(); // the pre-chat form already offered the email
   });
 
   it('optional-only pre-chat form can be submitted empty once', async () => {

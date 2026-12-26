@@ -3,7 +3,7 @@ import { LamunError } from '../errors';
 import { defaultStorage, safe, type StorageLike } from '../storage';
 import type { Conversation, Message, PrechatField, SessionInfo, StreamEvent, WidgetContact } from '../types';
 import { ICONS, append, h, icon, linkify } from './dom';
-import { strings, type Locale } from './i18n';
+import { cardStrings, strings, type Locale } from './i18n';
 import { CSS as STYLES } from './styles';
 
 export type { Locale };
@@ -122,8 +122,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   let opened = false;
   let dead = false;
   let unsub: (() => void) | null = null;
-  let askDismissed = false;
-  let emailNote = '';
+  let cardNote = ''; // thanks line after the contact card was sent (this panel session only)
+  const cardHidden = new Set<string>(); // contacts whose card was skipped here (before the server confirms)
   let lastUnread = -1;
   let sendChain: Promise<unknown> = Promise.resolve();
   const page = opts.mode === 'page';
@@ -177,7 +177,6 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
 
   // Thread view elements are created once and kept, so role=log only announces additions.
   const log = h('div', { class: 'log', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions', tabindex: '0', 'aria-label': t.title });
-  const ask = h('form', { class: 'ask', novalidate: true });
   const textarea = h('textarea', { rows: '1', 'aria-label': t.input, placeholder: t.placeholder, maxlength: '10000' });
   const composer = h(
     'form',
@@ -403,7 +402,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
 
   function renderThread() {
     const gate = prechatNeeded();
-    const want = gate ? [log, pre] : [log, ask, composer];
+    const want = gate ? [log, pre] : [log, composer];
     if (body.childNodes.length !== want.length || want.some((el, i) => body.childNodes[i] !== el)) body.replaceChildren(...want);
     if (gate) renderPre();
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -459,6 +458,16 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         () => {},
       ]);
     }
+    // Contact card after the visitor's first message, below the bot's reply and its quick replies.
+    const card = cardFields();
+    if (card) {
+      const sig = 'card:' + JSON.stringify([info && info.contact.id, card]);
+      items.push([sig, () => cardEl(card), () => {}]);
+    }
+    if (cardNote) {
+      const n = cardNote;
+      items.push(['card-note', () => h('div', { class: 'msg sys', role: 'status' }, h('div', { class: 'bubble' }, n)), (el) => ((el.firstChild as HTMLElement).textContent = n)]);
+    }
     if (!online()) {
       const a = away();
       items.push(['away', () => h('div', { class: 'msg sys' }, h('div', { class: 'bubble' }, a)), (el) => ((el.firstChild as HTMLElement).textContent = a)]);
@@ -475,46 +484,93 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       if (want !== el) log.insertBefore(el, want);
       prev = el;
     }
-    renderAsk();
     if (atBottom || pend.some((p) => p.conv === cur)) log.scrollTop = log.scrollHeight;
   }
 
-  function renderAsk() {
+  interface CardFields {
+    name: boolean;
+    email: boolean;
+    copy: boolean;
+  }
+
+  /**
+   * What the contact card asks, or null when it is not shown: anonymous visitors of apps with
+   * `ask_email`, once (answered = `details_prompt`), after their first message in this thread has
+   * been stored and the replies to it (the bot's menu) are loaded.
+   */
+  function cardFields(): CardFields | null {
     const s = settings();
     const c = info && info.contact;
-    const wrote = pend.length > 0 || ((cur && msgs.get(cur)) || []).some((m) => m.author_type === 'contact');
-    const preEmail = prechatFields(s).some(([k]) => k === 'email');
-    const need = !!(s.ask_email && !preEmail && c && !c.email && !c.verified && !askDismissed && wrote);
-    ask.hidden = !need && !emailNote;
-    if (emailNote) {
-      ask.replaceChildren(h('p', { role: 'status' }, emailNote));
-      return;
-    }
-    if (!need || ask.firstChild) return;
-    const input = h('input', { type: 'email', name: 'email', autocomplete: 'email', required: true, 'aria-label': t.email, placeholder: 'nama@email.com' });
+    if (!s.ask_email || !c || !c.id || c.verified || c.details_prompt || cardHidden.has(c.id) || !cur) return null;
+    const list = msgs.get(cur) || [];
+    if (!list.some((m) => m.author_type === 'contact') || pend.some((p) => p.conv === cur) || loading.has(cur)) return null;
+    // Fields the pre-chat form already offered are not asked again.
+    const offered = new Set(prechatFields(s).map(([k]) => k));
+    const name = !val(c, 'name') && !offered.has('name');
+    const email = !val(c, 'email') && !offered.has('email');
+    const f = { name, email, copy: !!s.transcript_email && !c.transcript_opt_in && (email || !!val(c, 'email')) };
+    return f.name || f.email || f.copy ? f : null;
+  }
+
+  function cardEl(f: CardFields): HTMLElement {
+    const cs = cardStrings(typeof client.visitorLocale === 'function' ? client.visitorLocale() : undefined, opts.locale);
+    const c = (info as SessionInfo).contact;
+    const form = h('form', { class: 'card', novalidate: true, 'aria-label': cs.intro }) as HTMLFormElement;
+    const name = h('input', { type: 'text', name: 'name', autocomplete: 'name', maxlength: '120', id: 'lc-card-name' }) as HTMLInputElement;
+    const email = h('input', { type: 'email', name: 'email', autocomplete: 'email', maxlength: '254', inputmode: 'email', id: 'lc-card-email' }) as HTMLInputElement;
+    const copy = h('input', { type: 'checkbox', name: 'transcript' }) as HTMLInputElement;
+    copy.checked = true; // only shown when the app emails transcripts
     const err = h('p', { class: 'err', role: 'alert', hidden: true });
-    ask.replaceChildren(
-      h('p', null, t.emailAsk),
-      h('div', { class: 'row' }, input, h('button', { type: 'submit' }, t.save)),
+    const send = h('button', { type: 'submit' }, cs.send) as HTMLButtonElement;
+    const skip = h('button', { class: 'skip', type: 'button' }, cs.skip) as HTMLButtonElement;
+    append(form, [
+      h('p', null, cs.intro),
+      f.name && h('label', { for: 'lc-card-name' }, cs.name),
+      f.name && name,
+      f.email && h('label', { for: 'lc-card-email' }, cs.email),
+      f.email && email,
+      f.copy && h('label', { class: 'check' }, copy, h('span', null, cs.copy)),
       err,
-      h('button', { class: 'link', type: 'button', onclick: () => ((askDismissed = true), ask.replaceChildren(), renderAsk()) }, t.later),
-    );
-    ask.onsubmit = async (e) => {
+      h('div', { class: 'row' }, send, skip),
+    ]);
+    const show = (msg: string, bad?: HTMLInputElement) => {
+      err.hidden = false;
+      err.textContent = msg;
+      email.removeAttribute('aria-invalid');
+      if (bad) (bad.setAttribute('aria-invalid', 'true'), bad.focus());
+    };
+    const busy = (b: boolean) => ((send.disabled = b), (skip.disabled = b));
+    skip.onclick = () => {
+      // One tap: the card goes away at once; the server remembers it for next time.
+      cardHidden.add(c.id);
+      render();
+      client.answerContactCard({ action: 'skip' }).then(
+        (contact) => {
+          if (info && info.contact.id === contact.id) info = { ...info, contact };
+        },
+        () => {},
+      );
+    };
+    form.onsubmit = async (e) => {
       e.preventDefault();
-      const v = input.value.trim();
-      const bad = () => ((err.hidden = false), (err.textContent = t.emailInvalid), input.setAttribute('aria-invalid', 'true'), input.focus());
-      if (!EMAIL_RE.test(v)) return bad();
+      const n = f.name ? name.value.trim() : '';
+      const m = f.email ? email.value.trim() : '';
+      if (m && !EMAIL_RE.test(m)) return show(cs.invalid, email);
+      const want = f.copy && copy.checked;
+      if (want && !m && !val(c, 'email')) return show(cs.needEmail, email);
+      busy(true);
       try {
-        const contact = await client.updateContact({ email: v });
+        const contact = await client.answerContactCard({ action: 'submit', ...(n ? { name: n } : null), ...(m ? { email: m } : null), transcript: want });
         if (info) info = { ...info, contact };
-        emailNote = `${t.emailSaved} ${contact.email || v}.`;
-        renderAsk();
-        textarea.focus();
+        cardNote = contact.transcript_opt_in && contact.email ? cs.thanksCopy.replace('{email}', contact.email) : cs.thanks;
+        render();
       } catch (e2) {
-        if (e2 instanceof LamunError && e2.status === 400) bad();
-        else ((err.hidden = false), (err.textContent = t.error));
+        busy(false);
+        if (e2 instanceof LamunError && e2.code === 'invalid_email') show(cs.invalid, email);
+        else show(cs.error);
       }
     };
+    return form;
   }
 
   // ---- data
@@ -565,6 +621,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     } finally {
       loading.delete(id);
       if (again.delete(id)) void loadNew(id);
+      else if (cur === id && !dead) render(); // the contact card waits for the replies to load
     }
   }
 
@@ -650,7 +707,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   function showThread(id: string | null) {
     view = 'thread';
     cur = id;
-    emailNote = '';
+    cardNote = '';
     render();
     if (id) {
       void loadNew(id);
@@ -747,9 +804,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       pend = [];
       cur = null;
       view = 'list';
-      askDismissed = false;
-      emailNote = '';
-      ask.replaceChildren();
+      cardNote = '';
+      cardHidden.clear();
       preSig = '';
       pre.replaceChildren();
       void refreshList().then(() => {
