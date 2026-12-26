@@ -82,6 +82,9 @@ widget.open();
 ## Identifikasi user (`user_hash`)
 
 Tanpa `identify`, pengunjung dianggap anonim (riwayatnya disimpan per browser lewat `anon_id`).
+Pengunjung yang hanya membuka halaman **tidak** menjadi kontak: kontaknya baru dibuat saat ia
+mengirim pesan pertama atau mengisi data (form awal chat / `setContact`). Sebelum itu
+`contact.id` di sesi bernilai `''`. User yang di-`identify` selalu tercatat sebagai kontak.
 Untuk menghubungkan chat dengan akun di sistem Anda, server Anda harus menjamin identitas user
 dengan **`user_hash`**:
 

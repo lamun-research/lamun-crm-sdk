@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1]
+
+- Works with servers that create a visitor's contact only when the visitor engages (Lamun CRM since
+  2026-12-26): before that `contact.id` is `''`. The widget and client adopt the contact created by
+  the first message (`conversation.contact_id`), `setContact()` lifts the pre-chat form when it is
+  the call that creates the contact, and a new anonymous session always resets the panel.
+
 ## [0.2.0]
 
 - Pre-chat form: app setting `prechat` (`name` / `email` / `phone`, each `optional` or

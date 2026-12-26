@@ -28,7 +28,7 @@ function fakeBackend(opts: { settings?: any; app?: any; contact?: any; convs?: a
     if (r.path === '/v1/widget/stream') return sse(['event: ready\ndata: {}\n\n'], { keepOpen: true, signal: r.signal });
     if (r.path === '/v1/widget/conversations' && r.method === 'GET') return json(200, { conversations: convs });
     if (r.path === '/v1/widget/conversations' && r.method === 'POST') {
-      const conv = { id: 'cv_new', status: 'open', preview: r.body.body, last_message_at: new Date().toISOString(), contact_unread: 0 };
+      const conv = { id: 'cv_new', contact_id: 'ct_new', status: 'open', preview: r.body.body, last_message_at: new Date().toISOString(), contact_unread: 0 };
       convs = [conv];
       return json(201, { conversation: conv, message: { id: 'm_new', seq: 1, author_type: 'contact', author_name: '', body: r.body.body, client_id: r.body.client_id, created_at: new Date().toISOString() } });
     }
@@ -36,7 +36,7 @@ function fakeBackend(opts: { settings?: any; app?: any; contact?: any; convs?: a
     if (mm && r.method === 'GET') return json(200, { messages: (opts.messages || {})[mm[1]] || [] });
     if (mm && r.method === 'POST') return json(201, { message: { id: 'm_' + r.body.client_id, seq: 99, author_type: 'contact', author_name: '', body: r.body.body, client_id: r.body.client_id, created_at: new Date().toISOString() } });
     if (r.path.endsWith('/read')) return json(204);
-    if (r.path === '/v1/widget/contact') return json(200, { contact: { id: 'ct_1', name: r.body.name || '', email: r.body.email || '', phone: r.body.phone || '', verified: false } });
+    if (r.path === '/v1/widget/contact') return json(200, { contact: { id: (opts.contact && opts.contact.id) || 'ct_1', name: r.body.name || '', email: r.body.email || '', phone: r.body.phone || '', verified: false } });
     if (r.path === '/v1/widget/events') return json(202);
     return json(404, { error: 'not_found', message: '' });
   });
@@ -286,6 +286,39 @@ describe('mountWidget', () => {
     b.calls.length = 0;
     push!('event: message.created\ndata: {"type":"message.created","conversation_id":"cv_1","message_id":"m2"}\n\n');
     await until(() => b.calls.some((r) => r.path === '/v1/widget/conversations/cv_1/messages?after=1'));
+  });
+});
+
+describe('anonymous visitor without a contact yet (contact.id "")', () => {
+  const pending = { id: '', name: '', email: '', phone: '', verified: false };
+
+  it('shows the widget, sends the first message and adopts the created contact', async () => {
+    const storage = memoryStorage();
+    const b = fakeBackend({ contact: pending, settings: { prechat: { email: 'optional' } } });
+    const { $, host, w } = mount(b, { storage });
+    await until(() => !host.hidden);
+    w.open();
+    $('.pre').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !!$('.composer'));
+    const ta = $('textarea') as HTMLTextAreaElement;
+    ta.value = 'Halo';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until(() => !!$('[data-k="m:m_new"]'));
+    expect((await w.client.session()).contact.id).toBe('ct_new');
+    // only one session was made, and nothing was posted before the visitor wrote
+    expect(b.sessions).toHaveLength(1);
+    expect(b.calls.filter((r) => r.method !== 'GET').map((r) => r.method + ' ' + r.path)).toEqual(['POST /v1/widget/session', 'POST /v1/widget/conversations']);
+  });
+
+  it('setContact() lifts the pre-chat form when the contact is created by it', async () => {
+    const b = fakeBackend({ contact: pending, settings: { prechat: { name: 'required' } } });
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.pre')).not.toBeNull();
+    const c = await w.setContact({ name: 'Sari' });
+    expect(c.id).toBe('ct_1');
+    expect($('.pre')).toBeNull();
   });
 });
 

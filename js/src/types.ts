@@ -87,6 +87,10 @@ export type PrechatField = 'optional' | 'required';
 
 /** Widget-visible contact (`{id, name, email, phone, verified}`). */
 export interface WidgetContact {
+  /**
+   * `''` for an anonymous visitor who has not engaged yet: servers since 2026-12-26 create the
+   * contact with the first message (or details), not when the widget loads.
+   */
   id: string;
   name: string;
   email: string;

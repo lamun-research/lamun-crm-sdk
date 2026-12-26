@@ -587,6 +587,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       if (p.conv === null) {
         const r = await client.startConversation(p.body, { clientId: p.k });
         const id = r.conversation.id;
+        // The server creates an anonymous visitor's contact with the first message.
+        if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
         upsertConv(r.conversation);
         for (const q of pend) if (q.conv === null && q !== p) q.conv = id;
         if (cur === null && view === 'thread') cur = id;
@@ -700,7 +702,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   const offSession = client.onSession((s) => {
     if (!s || dead) return;
     if (!booted) return void boot();
-    const changed = !info || info.contact.id !== s.contact.id;
+    // '' = anonymous visitor without a contact yet: a new session may be someone else.
+    const changed = !info || !s.contact.id || info.contact.id !== s.contact.id;
     info = s;
     appAt = Date.now();
     applySettings();
@@ -738,7 +741,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     identify: (u) => client.identify(u),
     async setContact(fields) {
       const contact = await client.updateContact(fields);
-      if (info && info.contact.id === contact.id) info = { ...info, contact };
+      if (info && (!info.contact.id || info.contact.id === contact.id)) info = { ...info, contact };
       if (!dead) render();
       return contact;
     },

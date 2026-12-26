@@ -457,9 +457,12 @@ export function createClient(o: ClientOptions): LamunClient {
       return (await req<{ conversations: Conversation[] }>('GET', '/v1/widget/conversations')).conversations || [];
     },
 
-    startConversation(body, opts = {}) {
+    async startConversation(body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      return retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }), opts.retries);
+      const r = await retrying(() => req<{ conversation: Conversation; message: Message }>('POST', '/v1/widget/conversations', { body, client_id }), opts.retries);
+      // Anonymous visitors get their contact with the first message.
+      if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
+      return r;
     },
 
     async messages(conversationId, q = {}) {
