@@ -243,6 +243,49 @@ try {
 }
 ```
 
+## Lampiran (file, gambar, video)
+
+Widget punya tombol klip kertas, menempel screenshot dari clipboard (Ctrl/Cmd+V di kolom pesan),
+dan seret-lepas file ke panel chat. Setiap file tampil sebagai chip dengan progres unggah, tombol
+hapus, dan pesan galat; pesan terkirim setelah unggahan selesai. Di percakapan, gambar tampil
+sebagai thumbnail (klik untuk membuka lightbox, Esc untuk menutup), video sebagai pemutar, dan file
+lain sebagai kartu unduhan. Teks antarmuka mengikuti bahasa halaman (en / id / pt).
+
+Batas dari server (diperiksa dari isi file, bukan nama atau ekstensinya), juga tersedia di
+`(await crm.session()).app.attachments` (`null` berarti lampiran tidak tersedia; widget lalu
+menyembunyikan tombolnya):
+
+| Jenis | Format | Maks. |
+|---|---|---|
+| Gambar | PNG, JPEG, WebP, GIF | 10 MB |
+| Video | MP4, WebM, QuickTime (`.mov`) | 50 MB |
+| File | PDF, TXT, CSV, ZIP, DOC/DOCX, XLS/XLSX, PPT/PPTX | 20 MB |
+
+Maksimal 5 lampiran per pesan. HTML, SVG, skrip, dan file program ditolak.
+
+Dengan klien headless:
+
+```js
+const att = await crm.uploadAttachment(file, file.name, {
+  onProgress: (loaded, total) => setProgress(loaded / total), // browser dengan XMLHttpRequest
+  signal: abortController.signal,                              // batal: LamunError code 'aborted'
+});
+// body boleh kosong jika ada lampiran
+await crm.send(conversation.id, '', { attachmentIds: [att.id] });
+// atau pesan pertama:
+await crm.startConversation('Ini screenshot-nya', { attachmentIds: [att.id] });
+```
+
+- `message.attachments` berisi `{ id, name, content_type, kind: 'image'|'video'|'file', size,
+  width?, height?, url, thumb_url? }`. `url` adalah URL bertanda tangan yang berlaku 1 sampai 2 jam;
+  ambil ulang pesan (`crm.messages(id)`) untuk URL baru. Widget melakukannya otomatis saat gambar
+  gagal dimuat.
+- Galat unggah: `too_large` (`e.details.kind`, `e.details.limit` dalam byte), `unsupported_type`,
+  `rate_limited`, `quota_exceeded`, `attachments_unavailable`, `aborted`.
+- Unggahan yang tidak dikirim dalam pesan dalam 24 jam dihapus server.
+- Web view native (`chat.html`): agar tombol klip bisa membuka pemilih file, aplikasi Android perlu
+  menangani `WebChromeClient.onShowFileChooser` (iOS `WKWebView` sudah mendukung `<input type=file>`).
+
 ## Widget dari npm (`mountWidget`)
 
 ```js
@@ -502,6 +545,8 @@ Jika situs memakai CSP, izinkan:
 ```
 script-src https://crm.lamun.id;
 connect-src https://crm.lamun.id;
+img-src https://crm.lamun.id;     /* logo dan lampiran gambar */
+media-src https://crm.lamun.id;   /* lampiran video */
 style-src 'unsafe-inline';   /* widget memasang <style> di dalam Shadow DOM */
 ```
 

@@ -26,6 +26,7 @@ const csp = [
   `script-src 'self' 'sha256-${hash}'`,
   "connect-src 'self'",
   'img-src https:',
+  'media-src https:',
   "style-src 'unsafe-inline'",
   "base-uri 'none'",
   "form-action 'none'",

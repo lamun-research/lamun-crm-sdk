@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '../src';
 import { fgFor, mountWidget, type WidgetHandle } from '../src/widget';
 import { APP_KEY, json, mockFetch, sessionBody, sse, until, type Req } from './helpers';
@@ -334,7 +334,7 @@ describe('mountWidget', () => {
     expect($('.launcher').getAttribute('aria-label')).toBe('Open chat');
     expect($('textarea').getAttribute('placeholder')).toBe('Write a message…');
     expect($('.primary')).toBeNull(); // no conversations yet: straight into a new thread
-    expect($('.composer button').getAttribute('aria-label')).toBe('Send');
+    expect($('.composer button[type=submit]').getAttribute('aria-label')).toBe('Send');
   });
 
   it('fetches new messages on message.created events', async () => {
@@ -685,5 +685,213 @@ describe('one open conversation per visitor', () => {
     const texts = $$('.msg').map((m) => m.textContent);
     expect(texts.filter((x) => x!.includes('Saya lagi'))).toHaveLength(1); // no pending copy left behind
     expect(b.calls.some((r) => r.path === '/v1/widget/conversations/cv_1/messages')).toBe(true); // full load, no after=
+  });
+});
+
+describe('attachments', () => {
+  const LIMITS = { max_files: 5, image_bytes: 10e6, video_bytes: 50e6, file_bytes: 20e6, accept: 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.pdf,.txt,.csv,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx' };
+  const att = (n: number, kind: string, extra: any = {}) => ({ id: 'att_' + n, name: 'f' + n, content_type: '', kind, size: 2048, url: 'https://crm.test/v1/files/att_' + n + '?exp=1&sig=s', ...extra });
+
+  function withUploads(extra: any = {}, upload?: (r: Req) => Response) {
+    let n = 0;
+    return fakeBackend({
+      app: { attachments: LIMITS },
+      ...extra,
+      fail: (r: Req) => {
+        if (r.path.startsWith('/v1/widget/attachments')) return upload ? upload(r) : json(201, { attachment: att(++n, 'image', { name: decodeURIComponent(r.path.split('name=')[1]) }) });
+        if (r.path === '/v1/widget/conversations' && r.method === 'POST') {
+          const conv = { id: 'cv_new', contact_id: 'ct_new', status: 'open', preview: '📎', last_message_at: new Date().toISOString(), contact_unread: 0 };
+          const attachments = (r.body.attachment_ids || []).map((id: string) => att(Number(id.slice(4)), 'image'));
+          return json(201, { conversation: conv, message: { id: 'm_new', seq: 1, author_type: 'contact', author_name: '', body: r.body.body, client_id: r.body.client_id, created_at: new Date().toISOString(), attachments } });
+        }
+        return extra.fail ? extra.fail(r) : undefined;
+      },
+    });
+  }
+
+  // Attachment copy follows the page language (en / id / pt), like the contact card.
+  beforeEach(() => void (document.documentElement.lang = 'id'));
+  afterEach(() => void document.documentElement.removeAttribute('lang'));
+
+  const pasteImage = (ta: HTMLElement, file: File) => {
+    const e = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }], files: [file] } });
+    ta.dispatchEvent(e);
+    return e;
+  };
+
+  it('hides the paperclip when the app has no attachment limits', async () => {
+    const b = fakeBackend();
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.clip').hidden).toBe(true);
+  });
+
+  it('pastes a screenshot, shows its progress chip and sends it without text', async () => {
+    const b = withUploads();
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    expect($('.clip').hidden).toBe(false);
+    expect($('.clip').getAttribute('aria-label')).toBe('Lampirkan file');
+    expect(($('input[type=file]') as HTMLInputElement).accept).toBe(LIMITS.accept);
+    const ta = $('textarea') as HTMLTextAreaElement;
+    expect($('.composer button[type=submit]').getAttribute('aria-disabled')).toBe('true');
+    const e = pasteImage(ta, new File([new Uint8Array(4)], 'image.png', { type: 'image/png' }));
+    expect(e.defaultPrevented).toBe(true);
+    expect($$('.chip')).toHaveLength(1);
+    expect($('.chip .fn').textContent).toMatch(/^screenshot-\d+\.png$/);
+    await until(() => !!$('.chip.done'));
+    expect($('.composer button[type=submit]').getAttribute('aria-disabled')).toBe('false');
+    const up = b.calls.find((r) => r.path.startsWith('/v1/widget/attachments'))!;
+    expect(up.headers['content-type']).toBe('application/octet-stream');
+
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect($$('.chip')).toHaveLength(0);
+    await until(() => !!$('[data-k="m:m_new"]'));
+    const post = b.calls.find((r) => r.method === 'POST' && r.path === '/v1/widget/conversations')!;
+    expect(post.body.body).toBe('');
+    expect(post.body.attachment_ids).toEqual(['att_1']);
+    const sent = $('[data-k="m:m_new"]');
+    expect(sent.querySelector('.bubble')).toBeNull(); // attachment only: no empty bubble
+    expect(sent.querySelector('.thumb img')!.getAttribute('src')).toBe('https://crm.test/v1/files/att_1?exp=1&sig=s');
+  });
+
+  it('send waits for an upload still in flight', async () => {
+    let release: (r: Response) => void = () => {};
+    const b = withUploads({}, () => new Promise<Response>((r) => (release = r)) as unknown as Response);
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    const ta = $('textarea') as HTMLTextAreaElement;
+    pasteImage(ta, new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' }));
+    ta.value = 'lihat ini';
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect($('.msg.me .meta').textContent).toBe('Mengirim…');
+    expect($('.msg.me .file .fn').textContent).toBe('shot.png'); // placeholder card while uploading
+    await new Promise((r) => setTimeout(r, 30));
+    expect(b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations')).toBe(false);
+    release(json(201, { attachment: att(7, 'image') }));
+    await until(() => b.calls.some((r) => r.method === 'POST' && r.path === '/v1/widget/conversations'));
+    const post = b.calls.find((r) => r.method === 'POST' && r.path === '/v1/widget/conversations')!;
+    expect(post.body).toMatchObject({ body: 'lihat ini', attachment_ids: ['att_7'] });
+  });
+
+  it('checks limits before uploading and shows server errors in the visitor language', async () => {
+    const b = withUploads({}, () => json(415, { error: 'unsupported_type', message: 'no' }));
+    document.documentElement.lang = 'en';
+    const { $, $$, host, w } = mount(b, { locale: 'en' });
+    await until(() => !host.hidden);
+    w.open();
+    const input = $('input[type=file]') as HTMLInputElement;
+    const pick = (files: any[]) => {
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change'));
+    };
+    pick([{ name: 'big.png', type: 'image/png', size: 10e6 + 1 }]);
+    expect($('.aerr').textContent).toBe('big.png: File is too large (max 10 MB).');
+    pick([{ name: 'page.html', type: 'text/html', size: 10 }]);
+    expect($('.aerr').textContent).toBe('page.html: This file type is not supported.');
+    expect(b.calls.some((r) => r.path.startsWith('/v1/widget/attachments'))).toBe(false);
+
+    pick([new File(['%PDF'], 'fake.pdf', { type: 'application/pdf' })]);
+    await until(() => !!$('.chip.bad'));
+    expect($('.chip .ce').textContent).toContain('This file type is not supported.');
+    expect($('.chip .ce .link').textContent).toBe('Retry');
+    ($('.chip .x') as HTMLButtonElement).click();
+    expect($$('.chip')).toHaveLength(0);
+
+    const six = Array.from({ length: 6 }, (_, i) => new File(['x'], 'n' + i + '.txt', { type: 'text/plain' }));
+    pick(six);
+    expect($$('.chip')).toHaveLength(5);
+    expect($('.aerr').textContent).toBe('You can attach up to 5 files per message.');
+  });
+
+  it('accepts files dropped on the panel with a drop overlay', async () => {
+    const b = withUploads();
+    const { $, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    const file = new File(['%PDF-1.4'], 'laporan.pdf', { type: 'application/pdf' });
+    const drag = (type: string) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [file], items: [{ kind: 'file', type: file.type, getAsFile: () => file }] } });
+      $('.panel').dispatchEvent(e);
+      return e;
+    };
+    expect(drag('dragenter').defaultPrevented).toBe(true);
+    expect($('.drop').hidden).toBe(false);
+    expect($('.drop').textContent).toBe('Lepaskan file di sini untuk melampirkan');
+    drag('drop');
+    expect($('.drop').hidden).toBe(true);
+    await until(() => b.calls.some((r) => r.path === '/v1/widget/attachments?name=laporan.pdf'));
+  });
+
+  it('renders image thumbnails with a lightbox, video players and file cards', async () => {
+    const m = (id: string, seq: number, body: string, attachments: any[]) => ({ ...msg(id, seq, 'agent', body), attachments });
+    const b = fakeBackend({
+      convs: [{ id: 'cv_1', status: 'open', preview: 'x', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
+      messages: {
+        cv_1: [
+          m('m1', 1, '', [att(1, 'image', { name: 'layar.png', thumb_url: 'https://crm.test/v1/files/att_1/thumb?exp=1&sig=t', width: 800, height: 600 })]),
+          m('m2', 2, 'videonya', [att(2, 'video', { name: 'rekaman.mp4' })]),
+          m('m3', 3, '', [att(3, 'file', { name: 'invoice.pdf', size: 1_250_000 }), att(4, 'file', { name: 'bad', url: 'javascript:alert(1)' })]),
+        ],
+      },
+    });
+    document.documentElement.lang = 'en';
+    const { $, $$, host, root, w } = mount(b, { locale: 'en' });
+    await until(() => !host.hidden);
+    w.open();
+    await until(() => $$('.msg').length === 4);
+    expect($('[data-k="m:m1"] .bubble')).toBeNull();
+    const img = $('[data-k="m:m1"] .thumb img');
+    expect(img.getAttribute('src')).toBe('https://crm.test/v1/files/att_1/thumb?exp=1&sig=t');
+    expect(img.getAttribute('alt')).toBe('layar.png');
+    const vid = $('[data-k="m:m2"] video');
+    expect(vid.getAttribute('src')).toBe('https://crm.test/v1/files/att_2?exp=1&sig=s');
+    expect(vid.hasAttribute('controls')).toBe(true);
+    expect(vid.getAttribute('preload')).toBe('metadata');
+    expect($('[data-k="m:m2"] .bubble').textContent).toBe('videonya');
+    const cards = $$('[data-k="m:m3"] .file');
+    expect(cards[0].tagName).toBe('A');
+    expect(cards[0].getAttribute('href')).toBe('https://crm.test/v1/files/att_3?exp=1&sig=s');
+    expect(cards[0].getAttribute('target')).toBe('_blank');
+    expect(cards[0].getAttribute('rel')).toBe('noopener noreferrer');
+    expect(cards[0].querySelector('.fs')!.textContent).toBe('1.3 MB');
+    expect(cards[1].tagName).toBe('SPAN'); // unsafe URL is never used
+
+    const thumb = $('[data-k="m:m1"] .thumb') as HTMLButtonElement;
+    expect(thumb.getAttribute('aria-label')).toBe('Open image: layar.png');
+    thumb.click();
+    const lb = $('.lb');
+    expect(lb.hidden).toBe(false);
+    expect(lb.querySelector('img')!.getAttribute('src')).toBe('https://crm.test/v1/files/att_1?exp=1&sig=s');
+    expect(root.activeElement).toBe(lb.querySelector('button'));
+    lb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(lb.hidden).toBe(true);
+    expect(w.isOpen()).toBe(true); // Esc closed the lightbox, not the widget
+    expect(root.activeElement).toBe(thumb);
+  });
+
+  it('refetches the messages once when a signed image URL has expired', async () => {
+    const b = fakeBackend({
+      convs: [{ id: 'cv_1', status: 'open', preview: 'x', last_message_at: '2026-12-05T10:00:00Z', contact_unread: 0 }],
+      messages: { cv_1: [{ ...msg('m1', 1, 'agent', ''), attachments: [att(1, 'image')] }] },
+    });
+    const { $, $$, host, w } = mount(b);
+    await until(() => !host.hidden);
+    w.open();
+    await until(() => !!$('.thumb img'));
+    const gets = () => b.calls.filter((r) => r.method === 'GET' && r.path.startsWith('/v1/widget/conversations/cv_1/messages')).length;
+    const before = gets();
+    $('.thumb img').dispatchEvent(new Event('error'));
+    await until(() => gets() === before + 1);
+    expect(b.calls.filter((r) => r.path.startsWith('/v1/widget/conversations/cv_1/messages')).pop()!.path).toContain('limit=200');
+    await until(() => $$('.thumb img').length === 1);
+    $('.thumb img').dispatchEvent(new Event('error'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(gets()).toBe(before + 1); // only once per attachment
   });
 });

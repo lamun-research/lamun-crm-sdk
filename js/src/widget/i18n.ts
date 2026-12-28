@@ -142,3 +142,83 @@ export function cardStrings(tag: string | undefined, fallback?: Locale): CardStr
   if (lang === 'en' || lang === 'id' || lang === 'pt') return cards[lang];
   return fallback === 'en' ? cards.en : cards.id;
 }
+
+/** Attachment copy (en / id / pt), picked like the contact card. `{max}` / `{n}` are replaced. */
+export interface AttStrings {
+  attach: string;
+  drop: string;
+  uploading: string;
+  tooLarge: string;
+  type: string;
+  tooMany: string;
+  rate: string;
+  quota: string;
+  failed: string;
+  unavailable: string;
+  retry: string;
+  remove: string;
+  open: string;
+  download: string;
+  close: string;
+}
+
+const atts: Record<'en' | 'id' | 'pt', AttStrings> = {
+  en: {
+    attach: 'Attach a file',
+    drop: 'Drop files here to attach them',
+    uploading: 'Uploading…',
+    tooLarge: 'File is too large (max {max}).',
+    type: 'This file type is not supported.',
+    tooMany: 'You can attach up to {n} files per message.',
+    rate: 'Too many uploads. Please wait a moment.',
+    quota: 'Upload limit for today reached.',
+    failed: 'Upload failed.',
+    unavailable: 'Attachments are not available right now.',
+    retry: 'Retry',
+    remove: 'Remove',
+    open: 'Open image',
+    download: 'Download',
+    close: 'Close',
+  },
+  id: {
+    attach: 'Lampirkan file',
+    drop: 'Lepaskan file di sini untuk melampirkan',
+    uploading: 'Mengunggah…',
+    tooLarge: 'File terlalu besar (maks. {max}).',
+    type: 'Jenis file ini tidak didukung.',
+    tooMany: 'Maksimal {n} file per pesan.',
+    rate: 'Terlalu banyak unggahan. Tunggu sebentar.',
+    quota: 'Batas unggahan hari ini sudah tercapai.',
+    failed: 'Gagal mengunggah.',
+    unavailable: 'Lampiran sedang tidak tersedia.',
+    retry: 'Coba lagi',
+    remove: 'Hapus',
+    open: 'Buka gambar',
+    download: 'Unduh',
+    close: 'Tutup',
+  },
+  pt: {
+    attach: 'Anexar arquivo',
+    drop: 'Solte os arquivos aqui para anexar',
+    uploading: 'Enviando…',
+    tooLarge: 'O arquivo é grande demais (máx. {max}).',
+    type: 'Este tipo de arquivo não é aceito.',
+    tooMany: 'Você pode anexar até {n} arquivos por mensagem.',
+    rate: 'Muitos envios. Aguarde um momento.',
+    quota: 'Limite de envios de hoje atingido.',
+    failed: 'Falha no envio.',
+    unavailable: 'Anexos indisponíveis no momento.',
+    retry: 'Tentar de novo',
+    remove: 'Remover',
+    open: 'Abrir imagem',
+    download: 'Baixar',
+    close: 'Fechar',
+  },
+};
+
+/** Attachment copy for a BCP 47 tag (`pt-BR` → pt); other languages use the widget locale. */
+export function attStrings(tag: string | undefined, fallback?: Locale): AttStrings {
+  const lang = String(tag || '').toLowerCase().split(/[-_]/)[0];
+  if (lang === 'en' || lang === 'id' || lang === 'pt') return atts[lang];
+  return fallback === 'en' ? atts.en : atts.id;
+}

@@ -28,7 +28,7 @@ export function mockFetch(handler: (r: Req) => Response | Promise<Response>) {
       path: u.pathname + u.search,
       url,
       headers,
-      body: init.body ? JSON.parse(init.body) : undefined,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body,
       signal: init.signal,
     };
     calls.push(r);

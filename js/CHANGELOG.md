@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0]
+
+- Attachments (servers since 2026-12-28). The widget has a paperclip button, pastes screenshots
+  from the clipboard and accepts files dropped on the panel. Each file shows a chip with upload
+  progress, a remove button and a localized error (en / id / pt, from the page language); the
+  message is sent once its uploads finish, and may have no text. Messages show image thumbnails
+  with a lightbox, inline video players and file cards. Files are checked against
+  `app.attachments` (5 per message; images 10 MB, videos 50 MB, other files 20 MB, allowlisted
+  types) before uploading; the server checks the real bytes again. An image whose signed URL
+  expired reloads the conversation's messages once.
+- `client.uploadAttachment(file, name?, { onProgress, signal })` (XMLHttpRequest progress in
+  browsers), `SendOptions.attachmentIds` for `send` / `startConversation`, types `Attachment`,
+  `AttachmentLimits`, `Message.attachments`, `PublicApp.attachments`, `UploadOptions`.
+- `LamunError.details`: the whole error body (e.g. `kind` and `limit` of `too_large`).
+- `chat.html` CSP allows `media-src https:` for video attachments.
+
 ## [0.4.1]
 
 - One open conversation per visitor: opening the widget goes straight to the visitor's open

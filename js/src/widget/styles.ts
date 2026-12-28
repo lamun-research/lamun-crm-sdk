@@ -89,7 +89,34 @@ animation:in .18s ease-out}
 .pre input[aria-invalid=true]{border-color:#b91c1c}
 .pre button[type=submit]{display:block;width:100%;margin-top:12px;border:0;border-radius:8px;padding:10px 12px;background:var(--c);color:var(--fg);font-weight:600}
 .pre button[disabled]{opacity:.6;cursor:default}
-.composer{display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e5e7eb;background:#fff}
+.composer{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e5e7eb;background:#fff}
+.composer .clip{flex:none;width:32px;height:40px;border:0;border-radius:10px;background:transparent;color:#6b7280;display:grid;place-items:center}
+.composer .clip:hover{color:var(--c);background:#f3f4f6}
+.composer [aria-disabled=true]{opacity:.55}
+.ups{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;max-height:96px;overflow:auto}
+.chip{position:relative;display:flex;align-items:center;gap:6px;max-width:100%;padding:4px 4px 4px 10px;border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;font-size:12px}
+.chip .fn{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.bad{border-color:#fca5a5;background:#fef2f2}
+.chip .ce{color:#b91c1c}
+.chip .prog{width:48px;height:4px;border-radius:2px;background:#e5e7eb;overflow:hidden}
+.chip .bar{display:block;height:100%;background:var(--c);transition:width .2s}
+.chip .x{width:22px;height:22px;border:0;border-radius:6px;background:transparent;display:grid;place-items:center;color:#6b7280}
+.chip .x svg{width:14px;height:14px}
+.aerr{flex-basis:100%;margin:0}
+.am{display:flex;flex-direction:column;gap:4px;margin-top:4px;max-width:100%}
+.me .am{align-items:flex-end}
+.thumb{padding:0;border:0;border-radius:12px;overflow:hidden;background:#e5e7eb;display:block;max-width:100%}
+.thumb img{display:block;max-width:240px;max-height:240px;width:auto;height:auto;object-fit:cover}
+.vid{display:block;max-width:100%;width:260px;max-height:260px;border-radius:12px;background:#000}
+.file{display:flex;align-items:center;gap:8px;max-width:260px;padding:8px 10px;border:1px solid #e5e7eb;border-radius:10px;background:#fff;color:#111827;text-decoration:none}
+a.file:hover{border-color:var(--c)}
+.file svg{flex:none;color:var(--c)}
+.file .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file .fs{flex:none;font-size:12px;color:#6b7280}
+.drop{position:absolute;inset:8px;z-index:5;display:grid;place-items:center;padding:16px;border:2px dashed var(--c);border-radius:12px;background:rgba(255,255,255,.92);color:var(--c);font-weight:600;text-align:center;pointer-events:none}
+.lb{position:absolute;inset:0;z-index:6;display:grid;place-items:center;padding:16px;background:rgba(17,24,39,.88);cursor:zoom-out}
+.lb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+.lb .icon{position:absolute;top:10px;right:10px;color:#fff;background:rgba(0,0,0,.4)}
 .composer textarea{flex:1;resize:none;max-height:120px;min-height:40px;padding:9px 12px;border:1px solid #d1d5db;border-radius:12px;background:#fff;outline:0}
 .composer textarea:focus{border-color:var(--c)}
 .composer .icon{width:40px;height:40px;border-radius:12px;background:var(--c);color:var(--fg)}

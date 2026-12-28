@@ -1,7 +1,7 @@
-import { LamunError, errorFromResponse } from './errors';
+import { LamunError, errorFromBody, errorFromResponse } from './errors';
 import { createSSEParser, type SSEParser } from './sse';
 import { defaultStorage, memoryStorage, randomId, safe, type StorageLike } from './storage';
-import type { ContactCardAnswer, Conversation, Message, SessionInfo, StreamEvent, WidgetContact } from './types';
+import type { Attachment, ContactCardAnswer, Conversation, Message, SessionInfo, StreamEvent, WidgetContact } from './types';
 
 export const DEFAULT_BASE_URL = 'https://crm.lamun.id';
 
@@ -60,6 +60,18 @@ export interface SendOptions {
   clientId?: string;
   /** Automatic retries on network errors, 5xx and 429 (same client_id). Default 2. */
   retries?: number;
+  /**
+   * Ids of attachments uploaded with `uploadAttachment()` (at most 5). With at least one, `body`
+   * may be `''`.
+   */
+  attachmentIds?: string[];
+}
+
+export interface UploadOptions {
+  /** Upload progress in bytes (browsers with XMLHttpRequest; otherwise only at the end). */
+  onProgress?: (loaded: number, total: number) => void;
+  /** Aborts the upload (rejects with code `aborted`). */
+  signal?: AbortSignal;
 }
 
 export interface MessagesQuery {
@@ -91,6 +103,13 @@ export interface LamunClient {
   startConversation(body: string, opts?: SendOptions): Promise<{ conversation: Conversation; message: Message; continued?: boolean }>;
   messages(conversationId: string, query?: MessagesQuery): Promise<Message[]>;
   send(conversationId: string, body: string, opts?: SendOptions): Promise<Message>;
+  /**
+   * Uploads one file for the next message and returns it; send its `id` in
+   * `SendOptions.attachmentIds`. The server checks the real type and size (see
+   * `session().app.attachments`). Errors: `too_large` (`details.kind`, `details.limit`),
+   * `unsupported_type`, `rate_limited`, `quota_exceeded`, `attachments_unavailable`, `aborted`.
+   */
+  uploadAttachment(file: Blob, name?: string, opts?: UploadOptions): Promise<Attachment>;
   markRead(conversationId: string): Promise<void>;
   updateContact(fields: { name?: string; email?: string; phone?: string }): Promise<WidgetContact>;
   /** Answers the contact card (anonymous visitors only; `409` for verified users). Once per visitor. */
@@ -310,6 +329,55 @@ export function createClient(o: ClientOptions): LamunClient {
 
   const conv = (id: string) => '/v1/widget/conversations/' + encodeURIComponent(id);
 
+  /** POST raw bytes with progress: XMLHttpRequest in browsers, fetch elsewhere (or with a custom fetch). */
+  const post = (url: string, headers: Record<string, string>, file: Blob, uo: UploadOptions): Promise<[number, string]> => {
+    const aborted = () => new LamunError(0, 'aborted', 'upload aborted');
+    if (uo.signal && uo.signal.aborted) return Promise.reject(aborted());
+    if (o.fetch || typeof XMLHttpRequest === 'undefined') {
+      return call(url, { method: 'POST', headers, body: file, signal: uo.signal }).then(
+        async (res) => {
+          if (uo.onProgress && res.ok) uo.onProgress(file.size, file.size);
+          return [res.status, await res.text()] as [number, string];
+        },
+        (e) => {
+          throw uo.signal && uo.signal.aborted ? aborted() : e;
+        },
+      );
+    }
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', url);
+      for (const k in headers) x.setRequestHeader(k, headers[k]);
+      if (uo.onProgress) {
+        const cb = uo.onProgress;
+        x.upload.onprogress = (e) => cb(e.loaded, e.lengthComputable ? e.total : file.size);
+      }
+      x.onload = () => resolve([x.status, x.responseText]);
+      x.onerror = () => reject(new LamunError(0, 'network_error', 'upload failed'));
+      x.onabort = () => reject(aborted());
+      if (uo.signal) uo.signal.addEventListener('abort', () => x.abort());
+      x.send(file);
+    });
+  };
+
+  const upload = async (file: Blob, name: string, uo: UploadOptions, retried = false): Promise<Attachment> => {
+    const t = await ensureSession();
+    const url = baseUrl + '/v1/widget/attachments?name=' + encodeURIComponent(name);
+    const [status, text] = await post(url, { ...ph, Authorization: 'Bearer ' + t, 'Content-Type': 'application/octet-stream' }, file, uo);
+    if (status < 200 || status > 299) {
+      const err = errorFromBody(status, text);
+      if (status === 401 && !retried && SESSION_CODES.indexOf(err.code) >= 0) {
+        dropToken(t);
+        if (!external) return upload(file, name, uo, true);
+      }
+      throw err;
+    }
+    return JSON.parse(text).attachment as Attachment;
+  };
+
+  /** Message body with optional attachment ids. */
+  const msgBody = (body: string, client_id: string, ids?: string[]) => (ids && ids.length ? { body, client_id, attachment_ids: ids } : { body, client_id });
+
   /** X-Lamun-Locale for message requests (the bot answers in this language when it has it). */
   const localeHeader = (): Record<string, string> | undefined => {
     let v: string | undefined;
@@ -489,7 +557,7 @@ export function createClient(o: ClientOptions): LamunClient {
 
     async startConversation(body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      const r = await retrying(() => req<{ conversation: Conversation; message: Message; continued?: boolean }>('POST', '/v1/widget/conversations', { body, client_id }, false, localeHeader()), opts.retries);
+      const r = await retrying(() => req<{ conversation: Conversation; message: Message; continued?: boolean }>('POST', '/v1/widget/conversations', msgBody(body, client_id, opts.attachmentIds), false, localeHeader()), opts.retries);
       // Anonymous visitors get their contact with the first message.
       if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
       return r;
@@ -503,7 +571,12 @@ export function createClient(o: ClientOptions): LamunClient {
 
     async send(conversationId, body, opts = {}) {
       const client_id = opts.clientId || newClientId();
-      return (await retrying(() => req<{ message: Message }>('POST', conv(conversationId) + '/messages', { body, client_id }, false, localeHeader()), opts.retries)).message;
+      return (await retrying(() => req<{ message: Message }>('POST', conv(conversationId) + '/messages', msgBody(body, client_id, opts.attachmentIds), false, localeHeader()), opts.retries)).message;
+    },
+
+    uploadAttachment(file, name, uo = {}) {
+      const n = name || (file as File).name || 'file';
+      return upload(file, n, uo);
     },
 
     markRead(conversationId) {

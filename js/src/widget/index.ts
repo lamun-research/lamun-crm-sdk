@@ -1,9 +1,10 @@
 import { createClient, type ClientOptions, type IdentifyInput, type LamunClient } from '../client';
 import { LamunError } from '../errors';
 import { defaultStorage, safe, type StorageLike } from '../storage';
-import type { Conversation, Message, PrechatField, SessionInfo, StreamEvent, WidgetContact } from '../types';
+import type { Attachment, AttachmentLimits, Conversation, Message, PrechatField, SessionInfo, StreamEvent, WidgetContact } from '../types';
+import { CLIP, attsEl, checkFile, filesOf, guessKind, safeUrl, uploadError, type Kind } from './attach';
 import { ICONS, append, h, icon, linkify } from './dom';
-import { cardStrings, strings, type Locale } from './i18n';
+import { attStrings, cardStrings, strings, type Locale } from './i18n';
 import { CSS as STYLES } from './styles';
 
 export type { Locale };
@@ -58,6 +59,20 @@ interface Pending {
   body: string;
   conv: string | null; // null = conversation not created yet
   failed?: boolean;
+  ups?: Up[]; // attachments of this message (uploading or done)
+}
+
+/** One file picked / pasted / dropped for the next message. */
+interface Up {
+  k: string;
+  file: Blob;
+  name: string;
+  kind: Kind;
+  progress: number; // 0..1
+  att?: Attachment;
+  err?: string;
+  ctrl?: AbortController;
+  p?: Promise<unknown>;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -159,11 +174,16 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   const back = h('button', { class: 'icon', type: 'button', 'aria-label': t.back, onclick: () => showList() }, icon(ICONS.back));
   const closeBtn = h('button', { class: 'icon', type: 'button', 'aria-label': t.close, hidden: page && !opts.onClose, onclick: () => close() }, icon(ICONS.close));
   const body = h('div', { class: 'body' });
+  const dropzone = h('div', { class: 'drop', hidden: true, 'aria-hidden': 'true' });
+  const lbClose = h('button', { class: 'icon', type: 'button' }, icon(ICONS.close));
+  const lightbox = h('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true', hidden: true }, lbClose);
   const panel = h(
     'div',
     { class: 'panel', id: 'lc-panel', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'lc-title', hidden: true },
     h('div', { class: 'head' }, back, logos[0], h('div', null, title, h('p', { class: 'status' }, sdot, stext)), closeBtn),
     body,
+    dropzone,
+    lightbox,
   );
   const live = h('div', { class: 'sr', 'aria-live': 'polite' });
   append(root, [h('style', null, STYLES), panel, h('div', { class: 'dock' }, label, launcher), live]);
@@ -178,19 +198,20 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   // Thread view elements are created once and kept, so role=log only announces additions.
   const log = h('div', { class: 'log', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions', tabindex: '0', 'aria-label': t.title });
   const textarea = h('textarea', { rows: '1', 'aria-label': t.input, placeholder: t.placeholder, maxlength: '10000' });
-  const composer = h(
-    'form',
-    { class: 'composer' },
-    textarea,
-    h('button', { class: 'icon', type: 'submit', 'aria-label': t.send }, icon(ICONS.send)),
-  );
+  const as = () => attStrings(typeof client.visitorLocale === 'function' ? client.visitorLocale() : undefined, opts.locale);
+  const sendBtn = h('button', { class: 'icon', type: 'submit', 'aria-label': t.send }, icon(ICONS.send));
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, tabindex: '-1', 'aria-hidden': 'true' }) as HTMLInputElement;
+  const attachBtn = h('button', { class: 'clip', type: 'button', hidden: true, onclick: () => fileInput.click() }, icon(CLIP));
+  const chips = h('div', { class: 'ups', hidden: true });
+  const aerr = h('p', { class: 'err aerr', role: 'alert', hidden: true });
+  const composer = h('form', { class: 'composer' }, chips, aerr, attachBtn, textarea, sendBtn, fileInput);
   const pre = h('form', { class: 'pre', novalidate: true });
 
   const grow = () => {
     textarea.style.height = 'auto';
     textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
   };
-  textarea.addEventListener('input', grow);
+  textarea.addEventListener('input', () => (grow(), syncSend()));
   textarea.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -202,6 +223,209 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     submit();
   });
   if (opts.container || document.body) (opts.container || document.body).appendChild(host);
+
+  // ---- attachments
+  let ups: Up[] = [];
+  let upSeq = 0;
+  const limits = (): AttachmentLimits | null => (info && info.app.attachments) || null;
+  /** Files can be added: the app accepts them and the composer is on screen. */
+  const canAttach = () => !!limits() && opened && view === 'thread' && body.contains(composer);
+
+  function syncSend() {
+    const ok = !!textarea.value.trim() || ups.some((u) => u.att);
+    sendBtn.setAttribute('aria-disabled', ok ? 'false' : 'true');
+  }
+
+  function showAttErr(msg: string) {
+    aerr.textContent = msg;
+    aerr.hidden = !msg;
+  }
+
+  function paintChips() {
+    const s = as();
+    chips.hidden = !ups.length;
+    chips.replaceChildren(
+      ...ups.map((u) => {
+        const bar = h('span', { class: 'bar' });
+        bar.style.width = Math.round((u.att ? 1 : u.progress) * 100) + '%';
+        return h(
+          'div',
+          { class: 'chip' + (u.err ? ' bad' : u.att ? ' done' : ''), 'data-up': u.k },
+          h('span', { class: 'fn' }, u.name),
+          u.err
+            ? h('span', { class: 'ce', role: 'alert' }, u.err, ' ', h('button', { class: 'link', type: 'button', onclick: () => startUpload(u) }, s.retry))
+            : !u.att && h('span', { class: 'prog', role: 'progressbar', 'aria-label': s.uploading, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(u.progress * 100)) }, bar),
+          h('button', { class: 'x', type: 'button', 'aria-label': s.remove + ': ' + u.name, onclick: () => removeUp(u) }, icon(ICONS.close)),
+        );
+      }),
+    );
+    syncSend();
+  }
+
+  function startUpload(u: Up) {
+    u.err = '';
+    u.progress = 0;
+    u.ctrl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    const ctrl = u.ctrl;
+    u.p = client
+      .uploadAttachment(u.file, u.name, {
+        signal: ctrl && ctrl.signal,
+        onProgress: (l, tt) => {
+          u.progress = tt ? Math.min(1, l / tt) : 0;
+          const bar = chips.querySelector('[data-up="' + u.k + '"] .bar') as HTMLElement | null;
+          if (bar) bar.style.width = Math.round(u.progress * 100) + '%';
+        },
+      })
+      .then(
+        (a) => {
+          u.att = a;
+        },
+        (e) => {
+          if (ctrl && ctrl.signal.aborted) return;
+          u.err = uploadError(e, as(), limits(), u.kind);
+        },
+      )
+      .then(() => {
+        if (dead) return;
+        paintChips();
+        render();
+      });
+    paintChips();
+  }
+
+  function removeUp(u: Up) {
+    if (u.ctrl && !u.att) u.ctrl.abort();
+    ups = ups.filter((x) => x !== u);
+    paintChips();
+    textarea.focus();
+  }
+
+  /** Adds picked / pasted / dropped files: checked against the app's limits, then uploaded. */
+  function addFiles(files: (Blob & { name?: string })[]) {
+    const l = limits();
+    if (!l || !files.length) return;
+    const s = as();
+    let msg = '';
+    for (const f of files) {
+      const live = ups.filter((u) => !u.err).length;
+      const e = checkFile(f, l, live, s);
+      if (e) {
+        msg = f.name && live < l.max_files ? f.name + ': ' + e : e;
+        continue;
+      }
+      const kind = guessKind(f);
+      // Pasted screenshots arrive as "image.png" (or nameless): give them a recognisable name.
+      const shot = kind === 'image' && (!f.name || f.name === 'image.png');
+      const name = shot ? 'screenshot-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + (/jpeg/.test(f.type) ? '.jpg' : '.png') : f.name || 'file';
+      const u: Up = { k: 'u' + ++upSeq, file: f, name, kind, progress: 0 };
+      ups.push(u);
+      startUpload(u);
+    }
+    showAttErr(msg);
+    paintChips();
+  }
+
+  fileInput.addEventListener('change', () => {
+    addFiles(Array.from(fileInput.files || []));
+    fileInput.value = '';
+  });
+  textarea.addEventListener('paste', (e) => {
+    if (!limits()) return;
+    const files = filesOf((e as ClipboardEvent).clipboardData, true);
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  });
+  let dragDepth = 0;
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0;
+  panel.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e) || !canAttach()) return;
+    e.preventDefault();
+    dragDepth++;
+    dropzone.textContent = as().drop;
+    dropzone.hidden = false;
+  });
+  panel.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || !canAttach()) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  panel.addEventListener('dragleave', () => {
+    if (dragDepth && --dragDepth === 0) dropzone.hidden = true;
+  });
+  panel.addEventListener('drop', (e) => {
+    dragDepth = 0;
+    dropzone.hidden = true;
+    if (!canAttach()) return;
+    e.preventDefault();
+    addFiles(filesOf(e.dataTransfer, false));
+  });
+
+  // Lightbox for images. Esc / click / the close button close it and focus returns to the thumbnail.
+  let lbFrom: HTMLElement | null = null;
+  function openImage(a: Attachment, from: HTMLElement) {
+    const s = as();
+    const src = safeUrl(a.url);
+    if (!src) return;
+    lbFrom = from;
+    lightbox.replaceChildren(lbClose, h('img', { src, alt: a.name, referrerpolicy: 'no-referrer' }));
+    lightbox.setAttribute('aria-label', a.name);
+    lbClose.setAttribute('aria-label', s.close);
+    lightbox.hidden = false;
+    lbClose.focus();
+  }
+  function closeImage() {
+    if (lightbox.hidden) return;
+    lightbox.hidden = true;
+    lightbox.replaceChildren(lbClose);
+    if (lbFrom && lbFrom.isConnected) lbFrom.focus();
+    lbFrom = null;
+  }
+  lightbox.addEventListener('click', closeImage);
+  lightbox.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeImage();
+    } else if (e.key === 'Tab') {
+      e.preventDefault(); // focus stays on the close button while open
+      lbClose.focus();
+    }
+  });
+
+  // Signed URLs expire after 1 to 2 hours: a broken image reloads the thread's messages once.
+  const broken = new Set<string>();
+  const attHandlers = {
+    open: openImage,
+    broken: (a: Attachment) => {
+      if (!cur || broken.has(a.id)) return;
+      broken.add(a.id);
+      void refreshUrls(cur);
+    },
+  };
+  async function refreshUrls(id: string) {
+    try {
+      const fresh = await client.messages(id, { limit: 200 });
+      const byId = new Map(fresh.map((m) => [m.id, m]));
+      msgs.set(id, (msgs.get(id) || []).map((m) => byId.get(m.id) || m));
+      if (cur === id) render();
+    } catch {
+      /* the next load retries */
+    }
+  }
+
+  /** Keeps the attachments block of a message element in sync (rebuilt when ids/URLs change). */
+  function syncAtts(el: HTMLElement, list: Attachment[]) {
+    const sig = JSON.stringify(list.map((a) => [a.id, a.name, a.url, a.thumb_url]));
+    if (el.getAttribute('data-as') === sig) return;
+    el.setAttribute('data-as', sig);
+    const old = el.querySelector(':scope > .am');
+    if (old) old.remove();
+    if (list.length) el.insertBefore(attsEl(list, as(), attHandlers), el.lastChild);
+  }
+
+  /** What a pending message shows for its files: uploaded ones as sent, the rest as plain cards. */
+  const pendingAtts = (p: Pending): Attachment[] =>
+    (p.ups || []).filter((u) => !u.err || u.att).map((u) => u.att || { id: u.k, name: u.name, kind: u.kind, size: u.file.size, content_type: '', url: '' });
 
   // ---- helpers
   const settings = () => (info ? info.app.settings || {} : {});
@@ -252,6 +476,13 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     fitLabel();
     showLogo(httpsUrl(info && info.app.logo_url));
     textarea.placeholder = txt(s.input_placeholder, t.placeholder);
+    const l = limits();
+    const a = as();
+    attachBtn.hidden = !l;
+    attachBtn.setAttribute('aria-label', a.attach);
+    attachBtn.title = a.attach;
+    if (l) fileInput.accept = l.accept;
+    syncSend();
   }
 
   function updateBadge() {
@@ -327,7 +558,8 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   function messageEl(key: string, mine: boolean, who: string, text: string) {
     const el = h('div', { class: 'msg' + (mine ? ' me' : ''), 'data-k': key });
     if (!mine) el.appendChild(h('div', { class: 'who' }, who));
-    el.appendChild(h('div', { class: 'bubble' }, linkify(text)));
+    // A message with only attachments has no text bubble.
+    if (text) el.appendChild(h('div', { class: 'bubble' }, linkify(text)));
     el.appendChild(h('div', { class: 'meta' }));
     return el;
   }
@@ -418,6 +650,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         'm:' + m.id,
         () => messageEl('m:' + m.id, mine, m.author_name || name, m.body),
         (el) => {
+          syncAtts(el, m.attachments || []);
           (el.lastChild as HTMLElement).textContent = when(m.created_at);
           el.classList.remove('failed');
         },
@@ -428,6 +661,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         'p:' + p.k,
         () => messageEl('p:' + p.k, true, t.you, p.body),
         (el) => {
+          syncAtts(el, pendingAtts(p));
           const meta = el.lastChild as HTMLElement;
           el.classList.toggle('failed', !!p.failed);
           meta.replaceChildren(
@@ -651,10 +885,15 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   // ---- sending
   function submit() {
     const text = textarea.value.trim();
-    if (!text) return;
+    // Files still uploading go with the message (the send waits for them); failed ones stay here.
+    const take = ups.filter((u) => !u.err);
+    if (!text && !take.some((u) => u.att)) return;
     textarea.value = '';
     grow();
-    const p: Pending = { k: client.newClientId(), body: text, conv: cur };
+    ups = ups.filter((u) => u.err);
+    showAttErr('');
+    paintChips();
+    const p: Pending = { k: client.newClientId(), body: text, conv: cur, ups: take.length ? take : undefined };
     pend.push(p);
     queueSend(p);
   }
@@ -669,14 +908,21 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
 
   function queueSend(p: Pending) {
     p.failed = false;
+    for (const u of p.ups || []) if (u.err) startUpload(u); // retry also retries failed uploads
     render();
     sendChain = sendChain.then(() => sendOne(p));
   }
 
   async function sendOne(p: Pending) {
     try {
+      let ids: string[] | undefined;
+      if (p.ups) {
+        await Promise.all(p.ups.map((u) => u.p));
+        if (p.ups.some((u) => u.err)) throw new Error('upload failed');
+        ids = p.ups.map((u) => (u.att as Attachment).id);
+      }
       if (p.conv === null) {
-        const r = await client.startConversation(p.body, { clientId: p.k });
+        const r = await client.startConversation(p.body, { clientId: p.k, attachmentIds: ids });
         const id = r.conversation.id;
         // The server creates an anonymous visitor's contact with the first message.
         if (info && !info.contact.id && r.conversation.contact_id) info = { ...info, contact: { ...info.contact, id: r.conversation.contact_id } };
@@ -690,7 +936,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
         // A reply can arrive before the first send returns the conversation ID.
         void loadNew(id);
       } else {
-        const m = await client.send(p.conv, p.body, { clientId: p.k });
+        const m = await client.send(p.conv, p.body, { clientId: p.k, attachmentIds: ids });
         mergeMessages(p.conv, [m]);
         refreshListSoon();
       }
@@ -742,6 +988,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
   }
 
   function close() {
+    closeImage();
     if (page) return void (opts.onClose && opts.onClose());
     if (!opened) return;
     clearInterval(appTimer);
@@ -810,6 +1057,10 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
       els.forEach((el) => el.remove());
       els.clear();
       pend = [];
+      for (const u of ups) if (u.ctrl && !u.att) u.ctrl.abort();
+      ups = [];
+      paintChips();
+      showAttErr('');
       cur = null;
       view = 'list';
       cardNote = '';
@@ -847,6 +1098,7 @@ export function mountWidget(opts: WidgetOptions): WidgetHandle {
     shutdown(o = {}) {
       if (dead) return;
       dead = true;
+      for (const u of ups) if (u.ctrl && !u.att) u.ctrl.abort();
       clearTimeout(listTimer);
       clearInterval(appTimer);
       window.removeEventListener('resize', fitLabel);

@@ -1,6 +1,6 @@
 {
   "name": "@lamun.my.id/crm-js",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Lamun CRM JavaScript SDK: headless client, embeddable chat widget, and server helpers",
   "license": "MIT",
   "type": "module",

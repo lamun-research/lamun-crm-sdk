@@ -45,6 +45,39 @@ export interface Message {
   options?: QuickReply[];
   /** Bot step this message belongs to. */
   bot_node?: string;
+  /** Files attached to the message (servers since 2026-12-28). `body` may be `''` when present. */
+  attachments?: Attachment[];
+}
+
+/** A file attached to a message. */
+export interface Attachment {
+  /** `att_<24 hex>` */
+  id: string;
+  /** Sanitized file name; its extension matches the type. */
+  name: string;
+  /** Sniffed by the server from the bytes, e.g. `image/png`, `application/pdf`. */
+  content_type: string;
+  kind: 'image' | 'video' | 'file';
+  /** Bytes. */
+  size: number;
+  /** Images only. */
+  width?: number;
+  height?: number;
+  /** Signed download URL (widget: valid 1 to 2 hours; fetch the messages again for a fresh one). */
+  url: string;
+  /** Smaller preview of an image, when the server made one. */
+  thumb_url?: string;
+}
+
+/** Attachment limits of an app (`app.attachments`); `null` when the CRM cannot store files. */
+export interface AttachmentLimits {
+  /** Attachments per message. */
+  max_files: number;
+  image_bytes: number;
+  video_bytes: number;
+  file_bytes: number;
+  /** `<input accept>` list: MIME types and `.ext` entries. */
+  accept: string;
 }
 
 export interface QuickReply {
@@ -95,6 +128,8 @@ export interface PublicApp {
   online?: boolean;
   /** App logo (https), or null. */
   logo_url?: string | null;
+  /** Attachment limits; `null` or absent = attachments are not available (hide the attach UI). */
+  attachments?: AttachmentLimits | null;
 }
 
 /** `optional` or `required`; a missing field is not asked. */
